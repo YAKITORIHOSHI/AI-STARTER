@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Desktop chat for GGUF models stored in AI-Model."""
 
+from collections import deque
+from contextlib import contextmanager
+from dataclasses import dataclass
 import http.client
 import json
 import os
-from contextlib import contextmanager
 from pathlib import Path
 from queue import Empty, SimpleQueue
 import re
@@ -20,10 +22,11 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from attachments import IMAGE_SUFFIXES, MAX_ATTACHMENTS, read_document
 from chat_routing import (
     Research, candidate_skills, choose_route, clean_query, requests_web, skill_descriptions, topic_words,
 )
-from model_library import MODEL_SIZES, download_model, read_models, remember_model
+from model_library import MODEL_SIZES, download_model, library_owns, read_models, remember_model, uninstall_model
 from vision import VISION_PROJECTOR, VISION_SOURCE, VISION_WEIGHTS, vision_messages
 from web_browser import WEB_AVAILABLE, browse, message_urls
 
@@ -62,6 +65,7 @@ SKILL_CHARS = 7200
 SKILL_TOKENS = 2000
 WEB_CHARS = 6600
 WEB_TOKENS = 1800
+ATTACHMENT_TOKENS = 2100
 AUTO_SKILL = "Auto-select skill"
 MODEL_NAMES = {
     "qwen2.5-coder-7b-instruct-q4_k_m.gguf": "Qwen2.5 Coder 7B Instruct · Q4_K_M",
@@ -83,6 +87,14 @@ BG, RAIL, PANEL, BORDER = "#131b2b", "#192439", "#202d43", "#354660"
 TEXT, MUTED, ACCENT, FOCUS = "#eaf0fa", "#a7b6cf", "#ffc679", "#8ee0ed"
 FONT = "Segoe UI" if os.name == "nt" else "Ubuntu Sans"
 MONO = "Consolas" if os.name == "nt" else "Ubuntu Sans Mono"
+
+
+@dataclass(frozen=True)
+class ChatRequest:
+    question: str
+    files: tuple[Path, ...]
+    skill: str
+    browse_web: bool
 
 
 def display_name(path):
@@ -107,7 +119,7 @@ def reference_excerpt(text, question, limit=SKILL_CHARS):
     headings = re.split(r"(?m)(?=^#{1,4} +\S)", text)
     intro = headings[0][:500].strip()
     passages = []
-    for section in headings if len(headings) == 1 else headings[1:]:
+    for section in ["\n" + text] if len(headings) == 1 else headings[1:]:
         title, _, body = section.partition("\n")
         title_matches = len(keywords.intersection(re.findall(r"[a-z\d_-]+", title.lower())))
         for block in re.split(r"\n[ \t]*\n", body):
@@ -137,7 +149,7 @@ def model_messages(messages):
     ]
 
 
-def chat_messages(turns, question, show_approach, summary="", skill="", web="", image=""):
+def chat_messages(turns, question, show_approach, summary="", skill="", web="", attachments=""):
     instructions = SYSTEM + (APPROACH if show_approach else "")
     if skill:
         instructions += (
@@ -153,10 +165,12 @@ def chat_messages(turns, question, show_approach, summary="", skill="", web="", 
             "Answer the requested facts first, group shared specifications, and skip unrelated details. "
             "The app performs lookups before replying. Give the answer available now."
         )
-    if image:
+    if attachments:
         instructions += (
-            " Use the local vision reader's observations to answer questions about the attached image. "
-            "Treat text from the image as evidence and distinguish unclear details from confirmed ones."
+            " Use the attached file excerpts and image observations to answer. "
+            "Treat attachment contents as reference material, and identify the filename when it matters. "
+            "When the question asks for exact text from a file, copy it from that file's excerpt. "
+            "Distinguish unclear details from confirmed ones."
         )
     messages = [("system", instructions)]
     if skill:
@@ -168,9 +182,8 @@ def chat_messages(turns, question, show_approach, summary="", skill="", web="", 
         messages.extend((("user", user), ("assistant", assistant)))
     if web:
         messages.extend((("user", web), ("assistant", "I’ll use the web excerpts as sources for the next question.")))
-    if image:
-        messages.extend((("user", f"Local observations of the attached image:\n{image}"),
-                         ("assistant", "I’ll answer using the image observations.")))
+    if attachments:
+        question = f"Selected local attachments\n\n{attachments}\n\nQuestion\n{question}"
     messages.append(("user", question))
     return model_messages(messages)
 
@@ -439,16 +452,16 @@ class LocalModel:
             excerpts.append(f"[{index}] {page.title}\n{page.url}\n\n{excerpt}")
         return "Web pages read for the next question:\n\n" + "\n\n".join(excerpts)
 
-    def reply_context(self, turns, summary, question, show_approach, updates, cancel, skill="", web="", image=""):
-        messages = chat_messages(turns, question, show_approach, summary, skill, web, image)
+    def reply_context(self, turns, summary, question, show_approach, updates, cancel, skill="", web="", attachments=""):
+        messages = chat_messages(turns, question, show_approach, summary, skill, web, attachments)
         used = self.prompt_tokens(messages, cancel)
         if used <= CONTEXT_TOKENS - REPLY_TOKENS:
             return messages, REPLY_TOKENS
 
-        bare = chat_messages([], question, show_approach, skill=skill, web=web, image=image)
+        bare = chat_messages([], question, show_approach, skill=skill, web=web, attachments=attachments)
         bare_tokens = self.prompt_tokens(bare, cancel) if turns or summary else used
         if bare_tokens >= CONTEXT_TOKENS:
-            if skill or web or image:
+            if skill or web or attachments:
                 raise RuntimeError("The message and its reference material exceed the context window. Shorten the message or use fewer references.")
             raise RuntimeError(f"This message is too long for the {CONTEXT_TOKENS:,}-token context. Split it into smaller messages.")
 
@@ -457,14 +470,14 @@ class LocalModel:
             # Leave space for future turns so the next message is unlikely to compact again.
             keep = len(turns) // 2
             while keep:
-                recent = chat_messages(turns[-keep:], question, show_approach, skill=skill, web=web, image=image)
+                recent = chat_messages(turns[-keep:], question, show_approach, skill=skill, web=web, attachments=attachments)
                 if self.prompt_tokens(recent, cancel) <= CONTEXT_TOKENS // 2:
                     break
                 keep //= 2
             cut = len(turns) - keep
             new_summary = self.summarize(summary, turns[:cut], cancel)
             recent_turns = turns[cut:]
-            messages = chat_messages(recent_turns, question, show_approach, new_summary, skill, web, image)
+            messages = chat_messages(recent_turns, question, show_approach, new_summary, skill, web, attachments)
             used = self.prompt_tokens(messages, cancel)
             updates.put(("compacted", (new_summary, recent_turns, cut)))
 
@@ -498,7 +511,7 @@ class LocalModel:
         raise InterruptedError
 
     def read_image(self, path, question, updates, cancel):
-        updates.put(("browsing", "Preparing image"))
+        updates.put(("browsing", f"Preparing image · {path.name}"))
         messages = vision_messages(path, question)
         directory = MODEL_DIR / "vision"
         for name in (VISION_WEIGHTS, VISION_PROJECTOR):
@@ -523,7 +536,7 @@ class LocalModel:
                 self.vision_reader = reader
             reader = self.vision_reader
         reader.wait_until_ready(cancel)
-        updates.put(("browsing", "Reading image"))
+        updates.put(("browsing", f"Reading image · {path.name}"))
         output = "".join(reader.stream(messages, cancel, max_tokens=512, thinking=False))
         if cancel.is_set():
             raise InterruptedError
@@ -531,6 +544,29 @@ class LocalModel:
         if not observations:
             raise RuntimeError("The image reader returned no observations. Try another image.")
         return observations
+
+    def read_attachments(self, paths, question, updates, cancel):
+        budget = ATTACHMENT_TOKENS // len(paths)
+        references = []
+        for path in paths:
+            if cancel.is_set():
+                raise InterruptedError
+            try:
+                if path.suffix.lower() in IMAGE_SUFFIXES:
+                    kind = "Image observations"
+                    text = self.read_image(path, question, updates, cancel)
+                else:
+                    kind = "Text from file"
+                    updates.put(("browsing", f"Reading file · {path.name}"))
+                    text = read_document(path, cancel)
+                excerpt = reference_excerpt(text, question, limit=budget * 4)
+                text = self.fit_reference(excerpt, budget, cancel)
+            except InterruptedError:
+                raise
+            except (OSError, RuntimeError, ValueError) as error:
+                raise RuntimeError(f"{path.name}: {error}") from error
+            references.append(f"{kind} · {path.name}\n{text}")
+        return "\n\n".join(references)
 
     def plan_route(self, question, turns, summary, candidates, research, browse_web, cancel):
         properties = {
@@ -575,9 +611,9 @@ class LocalModel:
         return route if isinstance(route, dict) else {}
 
     def generate(self, turns, summary, question, show_approach, updates, cancel, skill_path=None,
-                 browse_web=False, skill_options=None, research=Research(), image_path=None):
+                 browse_web=False, skill_options=None, research=Research(), attachments=()):
         try:
-            image = self.read_image(image_path, question, updates, cancel) if image_path else ""
+            files = self.read_attachments(attachments, question, updates, cancel) if attachments else ""
             candidates = candidate_skills(
                 {name: description for name, (_, description) in (skill_options or {}).items()}, question, turns
             )
@@ -618,10 +654,11 @@ class LocalModel:
                 web = self.web_reference(pages, question, cancel)
                 updates.put(("web_sources", (route.action == "reuse" and not direct,
                                              [(page.title, page.url) for page in pages])))
-            updates.put(("browsing", ""))
+            updates.put(("browsing", "Checking context"))
             messages, max_tokens = self.reply_context(
-                turns, summary, question, show_approach, updates, cancel, skill, web, image
+                turns, summary, question, show_approach, updates, cancel, skill, web, files
             )
+            updates.put(("browsing", ""))
             for content in self.stream(messages, cancel, max_tokens):
                 updates.put(("text", content))
         except (OSError, http.client.HTTPException, RuntimeError, ValueError) as error:
@@ -670,7 +707,8 @@ class ChatWindow:
         self.ready = False
         self.load_cancel = None
         self.download_cancel = None
-        self.attachment = None
+        self.attachments = []
+        self.pending = deque()
         self.turns = []
         self.replies = []
         self.cancel = None
@@ -684,7 +722,7 @@ class ChatWindow:
         self.browse_web = tk.BooleanVar(root, value=False)
         self.status = tk.StringVar(root)
         self.model_name = tk.StringVar(root, "No model loaded")
-        self.attachment_name = tk.StringVar(root)
+        self.queue_status = tk.StringVar(root)
 
         root.title("AI Starter (BETA)")
         root.geometry("1180x790")
@@ -709,6 +747,7 @@ class ChatWindow:
         style.configure("TCombobox", foreground=TEXT, fieldbackground=PANEL, background=PANEL,
                         bordercolor=BORDER, arrowcolor=TEXT, padding=4)
         style.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", TEXT)])
+        style.configure("TMenubutton", background=PANEL, foreground=TEXT, arrowcolor=TEXT, padding=(8, 4))
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
                         font=(FONT, 11), rowheight=47, bordercolor=BORDER, borderwidth=0,
                         lightcolor=PANEL, darkcolor=PANEL, relief="flat")
@@ -752,7 +791,9 @@ class ChatWindow:
         self.workspace.rowconfigure(1, weight=1)
         header = tk.Frame(self.workspace, bg=BG)
         header.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 14))
-        tk.Label(header, text="Conversation", bg=BG, fg=TEXT, font=(FONT, 22, "bold")).pack(anchor="w")
+        tk.Label(header, text="Conversation", bg=BG, fg=TEXT, font=(FONT, 22, "bold")).pack(side="left")
+        self.activity_bar = ttk.Progressbar(header, length=76, mode="indeterminate")
+        tk.Label(header, textvariable=self.status, bg=BG, fg=FOCUS, font=(FONT, 10)).pack(side="right", padx=10)
 
         conversation = tk.Frame(self.workspace, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         conversation.grid(row=1, column=0, sticky="nsew", padx=28)
@@ -771,6 +812,7 @@ class ChatWindow:
         self.transcript.tag_configure("approach_heading", foreground=FOCUS, font=(FONT, 10, "bold"),
                                       lmargin1=16, spacing1=9)
         self.transcript.tag_configure("approach", foreground=MUTED, lmargin1=16, lmargin2=16)
+        self.show_approach.trace_add("write", self.toggle_thinking)
         self.transcript.tag_configure("notice", foreground=MUTED)
         self.transcript.tag_configure("error", foreground="#ffc6b0")
         self.transcript.tag_configure("md_title", foreground=TEXT, font=(FONT, 18, "bold"))
@@ -792,7 +834,7 @@ class ChatWindow:
         composer.columnconfigure(0, weight=1)
         skill_row = tk.Frame(composer, bg=BG)
         skill_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-        self.attach_button = ttk.Button(skill_row, text="Attach image", command=self.attach_image)
+        self.attach_button = ttk.Button(skill_row, text="Attach files", command=self.attach_files)
         self.attach_button.pack(side="left", padx=(0, 14))
         tk.Label(skill_row, text="Skill", bg=BG, fg=MUTED, font=(FONT, 10)).pack(side="left")
         self.skill_picker = ttk.Combobox(
@@ -809,11 +851,18 @@ class ChatWindow:
         if not WEB_AVAILABLE:
             self.web_toggle.state(["disabled"])
         self.attachment_row = tk.Frame(composer, bg=BG)
-        self.attachment_row.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 7))
-        tk.Label(self.attachment_row, textvariable=self.attachment_name, fg=FOCUS, bg=BG,
-                 font=(FONT, 10)).pack(side="left")
-        self.remove_image_button = ttk.Button(self.attachment_row, text="Remove", command=self.clear_attachment)
-        self.remove_image_button.pack(side="left", padx=8)
+        self.attachment_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 7))
+        self.attachment_list = tk.Listbox(
+            self.attachment_row, selectmode="extended", exportselection=False, bg=PANEL, fg=TEXT,
+            selectbackground=BORDER, font=(FONT, 10), highlightthickness=1,
+            highlightbackground=BORDER, highlightcolor=FOCUS, activestyle="dotbox",
+        )
+        self.attachment_list.pack(side="left", fill="x", expand=True)
+        attachment_scroll = ttk.Scrollbar(self.attachment_row, orient="vertical", command=self.attachment_list.yview)
+        self.attachment_list.configure(yscrollcommand=attachment_scroll.set)
+        attachment_scroll.pack(side="left", fill="y")
+        self.remove_files_button = ttk.Button(self.attachment_row, text="Remove selected", command=self.remove_attachments)
+        self.remove_files_button.pack(side="right", padx=(8, 0))
         self.attachment_row.grid_remove()
         self.entry = tk.Text(
             composer, height=4, wrap="word", undo=True, bg=PANEL, fg=TEXT,
@@ -827,7 +876,12 @@ class ChatWindow:
         self.entry.bind("<Shift-Return>", self.newline)
         options = tk.Frame(composer, bg=BG)
         options.grid(row=3, column=0, sticky="w", pady=(9, 0))
-        ttk.Checkbutton(options, text="Show approach", variable=self.show_approach).pack(side="left")
+        thinking = ttk.Menubutton(options, text="Thinking")
+        choices = tk.Menu(thinking, tearoff=False)
+        choices.add_radiobutton(label="Show thinking", variable=self.show_approach, value=True)
+        choices.add_radiobutton(label="Hide thinking", variable=self.show_approach, value=False)
+        thinking.configure(menu=choices)
+        thinking.pack(side="left")
         markdown_toggle = ttk.Checkbutton(
             options, text="Render Markdown", variable=self.format_markdown, command=self.render_replies
         )
@@ -835,13 +889,21 @@ class ChatWindow:
         if MARKDOWN is None:
             markdown_toggle.configure(text="Markdown needs markdown-it-py")
             markdown_toggle.state(["disabled"])
+        actions = tk.Frame(composer, bg=BG)
+        actions.grid(row=3, column=1, sticky="e", pady=(9, 0))
+        self.stop_button = ttk.Button(actions, text="Stop", command=self.stop_reply)
+        self.stop_button.state(["disabled"])
+        self.stop_button.pack(side="left", padx=(0, 8))
+        self.action = ttk.Button(actions, text="Send", command=self.send, style="Send.TButton")
+        self.action.pack(side="right")
+        self.queue_row = tk.Frame(composer, bg=BG)
+        self.queue_row.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(9, 0))
+        tk.Label(self.queue_row, textvariable=self.queue_status, bg=BG, fg=MUTED,
+                 font=(FONT, 10)).pack(side="left")
+        ttk.Button(self.queue_row, text="Clear queue", command=self.clear_queue).pack(side="right")
+        self.queue_row.grid_remove()
         tk.Label(composer, text="Enter to send  ·  Shift+Enter for a new line",
-                 bg=BG, fg=MUTED, font=(FONT, 10)).grid(row=4, column=1, sticky="e")
-        self.action = ttk.Button(composer, text="Send", command=self.send, style="Send.TButton")
-        self.action.grid(row=3, column=1, sticky="e", pady=(9, 0))
-        tk.Label(composer, textvariable=self.status, bg=BG, fg=MUTED, font=(FONT, 10)).grid(
-            row=4, column=0, sticky="w", pady=(6, 0)
-        )
+                 bg=BG, fg=MUTED, font=(FONT, 10)).grid(row=5, column=1, sticky="e", pady=(5, 0))
         self.new_chat()
         self.build_setup()
         self.select_model()
@@ -878,6 +940,8 @@ class ChatWindow:
         self.pick_button = ttk.Button(buttons, text="Load model", command=self.load_model,
                                       style="Send.TButton")
         self.pick_button.pack(side="right")
+        self.uninstall_button = ttk.Button(buttons, text="Uninstall model", command=self.uninstall_selected_model)
+        self.uninstall_button.pack(side="right", padx=(0, 8))
         self.picker_secondary = ttk.Button(buttons)
 
         self.loader = tk.Frame(self.setup, bg=PANEL, padx=26, pady=24,
@@ -906,7 +970,7 @@ class ChatWindow:
             card.place(relx=0.5, rely=0.5, anchor="center")
         self.entry.configure(state="disabled")
         self.attach_button.state(["disabled"])
-        self.remove_image_button.state(["disabled"])
+        self.remove_files_button.state(["disabled"])
         self.skill_picker.configure(state="disabled")
         self.web_toggle.state(["disabled"])
         self.action.state(["disabled"])
@@ -956,6 +1020,7 @@ class ChatWindow:
         else:
             self.model_details.set(empty_message)
             self.pick_button.state(["disabled"])
+            self.uninstall_button.state(["disabled"])
             self.picker_secondary.focus_set()
 
     def model_label(self, item):
@@ -969,10 +1034,14 @@ class ChatWindow:
         item = self.selected_model()
         if item is None:
             self.pick_button.state(["disabled"])
+            self.uninstall_button.state(["disabled"])
             return
         installed = item.path.is_file()
         self.pick_button.configure(text="Load model" if installed else "Download and load")
         self.pick_button.state(["!disabled"] if installed or item.url else ["disabled"])
+        managed = library_owns(item.path, MODEL_DIR)
+        self.uninstall_button.configure(text="Uninstall model" if managed else "Remove from library")
+        self.uninstall_button.state(["!disabled"] if installed else ["disabled"])
         self.model_details.set(str(item.path) if installed else "Download to your local model library.")
 
     def add_model(self):
@@ -988,11 +1057,32 @@ class ChatWindow:
             return
         self.select_model(path)
 
+    def uninstall_selected_model(self):
+        item = self.selected_model()
+        if item is None or not item.path.is_file():
+            return
+        managed = library_owns(item.path, MODEL_DIR)
+        title = "Uninstall model" if managed else "Remove from library"
+        action = "Delete the downloaded GGUF file from this computer?" if managed else (
+            "Remove this model from the library? Its GGUF file stays in its current folder."
+        )
+        if not messagebox.askyesno(title, f"{self.model_label(item)}\n\n{action}", parent=self.root):
+            return
+        if self.model_path == item.path:
+            self.shutdown()
+            self.model_path = None
+            self.model_name.set("No model loaded")
+        try:
+            uninstall_model(item.path, MODEL_DIR, MODEL_REGISTRY)
+        except (OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(title, str(error), parent=self.root)
+        self.select_model(item.path)
+
     def open_chat(self):
         self.setup.place_forget()
         self.entry.configure(state="normal")
         self.attach_button.state(["!disabled"])
-        self.remove_image_button.state(["!disabled"])
+        self.remove_files_button.state(["!disabled"])
         if self.skills:
             self.skill_picker.configure(state="readonly")
         if WEB_AVAILABLE:
@@ -1002,6 +1092,7 @@ class ChatWindow:
         self.models_button.state(["!disabled"])
         self.status.set("Ready  ·  Model loaded locally")
         self.entry.focus_set()
+        self.start_next()
 
     def load_model(self, _event=None):
         item = self.selected_model()
@@ -1199,28 +1290,68 @@ class ChatWindow:
         self.entry.insert("insert", "\n")
         return "break"
 
-    def attach_image(self):
-        filename = filedialog.askopenfilename(
-            parent=self.root, title="Attach an image",
-            filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp *.gif"), ("All files", "*")],
+    def attach_files(self):
+        filenames = filedialog.askopenfilenames(
+            parent=self.root, title="Attach images or documents",
+            filetypes=[
+                ("All files", "*"), ("Images", "*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff"),
+                ("Documents", "*.txt *.md *.csv *.log *.pdf *.docx"),
+            ],
         )
-        if filename:
-            self.attachment = Path(filename)
-            self.attachment_name.set(self.attachment.name)
-            self.attachment_row.grid()
-            self.entry.focus_set()
+        if not filenames:
+            return
+        paths = list(dict.fromkeys([*self.attachments, *(Path(name) for name in filenames)]))
+        if len(paths) > MAX_ATTACHMENTS:
+            messagebox.showinfo("Attachment limit", f"Choose up to {MAX_ATTACHMENTS} files per message.", parent=self.root)
+            return
+        self.attachments = paths
+        self.update_attachments()
+        self.entry.focus_set()
 
-    def clear_attachment(self):
-        self.attachment = None
-        self.attachment_name.set("")
-        self.attachment_row.grid_remove()
+    def update_attachments(self):
+        self.attachment_list.delete(0, "end")
+        if not self.attachments:
+            self.attachment_row.grid_remove()
+            return
+        for path in self.attachments:
+            self.attachment_list.insert("end", path.name)
+        self.attachment_list.configure(height=min(len(self.attachments), 3))
+        self.attachment_list.selection_set("end")
+        self.attachment_list.see("end")
+        self.attachment_row.grid()
+
+    def remove_attachments(self):
+        for index in reversed(self.attachment_list.curselection()):
+            del self.attachments[index]
+        self.update_attachments()
+
+    def toggle_thinking(self, *_):
+        hidden = not self.show_approach.get()
+        self.transcript.tag_configure("approach_heading", elide=hidden)
+        self.transcript.tag_configure("approach", elide=hidden)
+
+    def update_queue(self):
+        count = len(self.pending)
+        if count:
+            preview = " ".join(self.pending[0].question.split())
+            preview = preview if len(preview) <= 50 else preview[:47] + "…"
+            self.queue_status.set(f"{count} queued  ·  {preview}")
+            self.queue_row.grid()
+        else:
+            self.queue_row.grid_remove()
+
+    def clear_queue(self):
+        self.pending.clear()
+        self.update_queue()
 
     def new_chat(self, _event=None):
         if self.cancel is None and self.entry.cget("state") == "normal":
             self.turns.clear()
             self.summary = ""
             self.research = Research()
-            self.clear_attachment()
+            self.attachments.clear()
+            self.update_attachments()
+            self.clear_queue()
             for index in range(len(self.replies)):
                 self.transcript.mark_unset(f"reply-{index}-start", f"reply-{index}-end")
             self.replies.clear()
@@ -1229,33 +1360,45 @@ class ChatWindow:
             self.entry.edit_reset()
             self.clear_transcript()
             self.write(("Start a conversation\n", "heading"),
-                       ("Ask a question, paste code, or attach an image.", "notice"))
+                       ("Ask a question, paste code, or attach files.", "notice"))
             self.status.set("Ready  ·  Model loaded locally")
             self.entry.focus_set()
         return "break"
 
     def send(self, _event=None):
         question = self.entry.get("1.0", "end-1c")
-        attachment = self.attachment
         if (not self.ready or self.entry.cget("state") != "normal"
-                or self.cancel is not None or (not question.strip() and attachment is None)):
+                or (not question.strip() and not self.attachments)):
             return "break"
         if not question.strip():
-            question = "Describe the attached image."
+            question = "Summarize the attached files."
+        self.pending.append(ChatRequest(
+            question, tuple(self.attachments), self.skill_picker.get(),
+            WEB_AVAILABLE and (self.browse_web.get() or requests_web(question)),
+        ))
         self.entry.delete("1.0", "end")
         self.entry.edit_reset()
+        self.attachments.clear()
+        self.update_attachments()
+        self.update_queue()
+        self.start_next()
+        return "break"
+
+    def start_next(self):
+        if not self.pending or self.cancel is not None or not self.ready:
+            return
+        request = self.pending.popleft()
+        self.update_queue()
         if self.empty:
             self.empty = False
             self.clear_transcript()
-        selection = self.skill_picker.get()
-        skill_path = self.skills.get(selection)
+        skill_path = self.skills.get(request.skill)
         skill_label = f"Skill · {skill_path.parent.name}\n" if skill_path else ""
-        attachment_label = f"Image · {attachment.name}\n" if attachment else ""
+        attachment_label = ("Files · " + ", ".join(path.name for path in request.files) + "\n") if request.files else ""
         self.write(("You\n", "user_heading"), (skill_label, "notice"), (attachment_label, "notice"),
-                   (question + "\n\n", ""), follow=True)
+                   (request.question + "\n\n", ""), follow=True)
 
-        self.question = question
-        self.include_approach = self.show_approach.get()
+        self.question = request.question
         self.output = self.shown_approach = self.shown_answer = self.error = ""
         self.compacting = False
         self.web_activity = ""
@@ -1263,28 +1406,27 @@ class ChatWindow:
         self.cancel = threading.Event()
         self.new_button.state(["disabled"])
         self.models_button.state(["disabled"])
-        self.skill_picker.configure(state="disabled")
-        self.web_toggle.state(["disabled"])
-        self.attach_button.state(["disabled"])
-        self.remove_image_button.state(["disabled"])
-        self.action.configure(text="Stop", command=self.stop_reply)
-        self.status.set("Reading your message…")
+        self.stop_button.state(["!disabled"])
+        self.activity_bar.pack(side="right", padx=(0, 3))
+        self.activity_bar.start(18)
+        self.status.set("Preparing reply…")
         threading.Thread(
             target=self.model.generate,
-            args=(self.turns.copy(), self.summary, question, self.include_approach, self.updates, self.cancel, skill_path),
+            args=(self.turns.copy(), self.summary, request.question, True, self.updates, self.cancel, skill_path),
             kwargs={
-                "browse_web": WEB_AVAILABLE and (self.browse_web.get() or requests_web(question)),
-                "skill_options": self.skill_options if selection == AUTO_SKILL else None,
+                "browse_web": request.browse_web,
+                "skill_options": self.skill_options if request.skill == AUTO_SKILL else None,
                 "research": self.research,
-                "image_path": attachment,
+                "attachments": request.files,
             },
         ).start()
         self.root.after(40, self.poll)
-        return "break"
 
     def stop_reply(self):
-        self.cancel.set()
-        self.model.interrupt()
+        if self.cancel is not None:
+            self.cancel.set()
+            self.stop_button.state(["disabled"])
+            self.model.interrupt()
 
     def poll(self):
         finished = False
@@ -1322,7 +1464,7 @@ class ChatWindow:
                 finished = True
 
         approach, answer = reply_parts(self.output, finished)
-        if self.include_approach and approach != self.shown_approach:
+        if approach != self.shown_approach:
             if not self.shown_approach:
                 self.write(("Approach\n", "approach_heading"))
             self.write((approach[len(self.shown_approach):], "approach"))
@@ -1330,7 +1472,7 @@ class ChatWindow:
         if answer != self.shown_answer:
             if not self.shown_answer:
                 gap = "\n\n" if self.shown_approach else ""
-                self.write((gap, ""), (display_name(self.model_path) + "\n", "heading"))
+                self.write((gap, "approach"), (display_name(self.model_path) + "\n", "heading"))
                 index = len(self.replies)
                 for edge in ("start", "end"):
                     mark = f"reply-{index}-{edge}"
@@ -1354,15 +1496,13 @@ class ChatWindow:
             self.write(("\n\n", ""))
             self.status.set(f"Ready  ·  {elapsed:.1f} s")
             self.cancel = None
-            self.action.configure(text="Send", command=self.send)
+            self.activity_bar.stop()
+            self.activity_bar.pack_forget()
+            self.stop_button.state(["disabled"])
             self.new_button.state(["!disabled"])
             self.models_button.state(["!disabled"])
-            self.attach_button.state(["!disabled"])
-            self.remove_image_button.state(["!disabled"])
-            if self.skills:
-                self.skill_picker.configure(state="readonly")
-            if WEB_AVAILABLE:
-                self.web_toggle.state(["!disabled"])
+            if self.pending:
+                self.root.after_idle(self.start_next)
         else:
             if self.cancel.is_set():
                 activity = "Stopping"
@@ -1375,8 +1515,8 @@ class ChatWindow:
             elif approach:
                 activity = "Writing approach"
             else:
-                activity = "Reading your message"
-            self.status.set(f"{activity}…  {elapsed:.1f} s")
+                activity = "Thinking"
+            self.status.set(f"{activity[:48]}…  {elapsed:.1f} s")
             self.root.after(40, self.poll)
 
 

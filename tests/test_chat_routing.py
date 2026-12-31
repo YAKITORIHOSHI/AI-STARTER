@@ -59,6 +59,7 @@ class ChatRoutingTest(unittest.TestCase):
                     queue = SimpleQueue()
                     model.generate([], "", question, False, queue, Event(), browse_web=True, research=research)
                     self.assertEqual(queue.get_nowait(), ("web_sources", (True, [(page.title, page.url)])))
+                    self.assertEqual(queue.get_nowait(), ("browsing", "Checking context"))
                     self.assertEqual(queue.get_nowait(), ("browsing", ""))
                     self.assertEqual(queue.get_nowait(), ("text", "See [1]."))
                     self.assertEqual(queue.get_nowait(), ("done", ""))

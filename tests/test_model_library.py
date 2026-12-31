@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from model_library import model_links, read_models, remember_model
+from model_library import model_links, read_models, remember_model, uninstall_model
 
 
 class ModelLibraryTest(unittest.TestCase):
@@ -22,3 +22,10 @@ class ModelLibraryTest(unittest.TestCase):
             models = read_models(directory, manifest, registry)
             self.assertEqual([item.path for item in models], [linked.path, local.resolve()])
             self.assertEqual(models[0].url, "https://example.org/files/qwen-7b.gguf")
+
+            linked.path.write_bytes(local.read_bytes())
+            uninstall_model(linked.path, directory, registry)
+            self.assertFalse(linked.path.is_file())
+            uninstall_model(local.resolve(), directory, registry)
+            self.assertTrue(local.is_file())
+            self.assertEqual(read_models(directory, manifest, registry), [linked])

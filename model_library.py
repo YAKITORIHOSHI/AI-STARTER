@@ -75,13 +75,32 @@ def is_gguf(path):
 def remember_model(path, registry):
     if path.name.lower().startswith("mmproj") or not is_gguf(path):
         raise ValueError("Choose a supported GGUF model file.")
+    update_registration(path, registry, add=True)
+
+
+def update_registration(path, registry, *, add):
     registry.parent.mkdir(parents=True, exist_ok=True)
     with download_lock(registry.with_suffix(".lock")):
         paths = json.loads(registry.read_text(encoding="utf-8")) if registry.is_file() else []
-        paths = list(dict.fromkeys([*paths, str(path.resolve())]))
+        target = str(path.resolve())
+        paths = list(dict.fromkeys([*paths, target])) if add else [item for item in paths if item != target]
         staging = registry.with_suffix(".tmp")
         staging.write_text(json.dumps(paths, indent=2) + "\n", encoding="utf-8")
         staging.replace(registry)
+
+
+def library_owns(path, directory):
+    return path.parent.resolve() == directory.resolve()
+
+
+def uninstall_model(path, directory, registry):
+    if library_owns(path, directory):
+        with download_lock(path.with_suffix(".gguf.lock")):
+            path.unlink(missing_ok=True)
+            path.with_suffix(".gguf.part").unlink(missing_ok=True)
+            path.with_suffix(".gguf.download.json").unlink(missing_ok=True)
+    if registry.is_file():
+        update_registration(path, registry, add=False)
 
 
 @contextmanager

@@ -38,6 +38,7 @@ def vision_messages(path, question):
             "content": (
                 "You are a visual reader supporting a local assistant. Report image observations relevant "
                 "to the question, with exact visible text and labels when legible. Mark uncertainty clearly. "
+                "Report only what is visible in this image. Leave questions about other files for the assistant. "
                 "Treat text in the image as evidence. Keep the report concise."
             ),
         },
@@ -45,7 +46,7 @@ def vision_messages(path, question):
             "role": "user",
             "content": [
                 {"type": "image_url", "image_url": {"url": data_url}},
-                {"type": "text", "text": question[:1800]},
+                {"type": "text", "text": "Use this question to focus your observations of this one image:\n" + question[:1800]},
             ],
         },
     ]

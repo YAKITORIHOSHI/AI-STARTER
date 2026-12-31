@@ -42,6 +42,9 @@ jobs:
           python packaging/build.py --version "$VERSION" --llama "$RUNNER_TEMP/llama-b12977-bin-ubuntu-x64.tar.gz" --browsers "$PLAYWRIGHT_BROWSERS_PATH" --wigolo "$RUNNER_TEMP/wigolo-linux-x64"
           dpkg-deb -I release/*.deb
           dpkg-deb -x release/*.deb "$RUNNER_TEMP/install-test"
+          test -x "$RUNNER_TEMP/install-test/usr/bin/ai-starter"
+          test -s "$RUNNER_TEMP/install-test/usr/share/icons/hicolor/256x256/apps/ai-starter.png"
+          grep -Fx 'Icon=ai-starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb xauth)
           code=0
           xvfb-run -a timeout 8 "$RUNNER_TEMP/install-test/opt/ai-starter/AI-Starter" || code=$?
@@ -68,7 +71,10 @@ jobs:
           $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $target))
           $result = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw "Installer exited with $($result.ExitCode)" }
-          $app = Start-Process (Join-Path $target 'AI-Starter.exe') -PassThru
+          $executable = Join-Path $target 'AI-Starter.exe'
+          python -c 'import pefile,sys; assert all(any(item.id == 14 for item in pefile.PE(path).DIRECTORY_ENTRY_RESOURCE.entries) for path in sys.argv[1:])' $installer $executable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Start-Process $executable -PassThru
           try {
             $window = $false
             for ($i = 0; $i -lt 24; $i++) {
@@ -104,5 +110,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "AI Starter BETA $GITHUB_REF_NAME" \
-            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package, then open AI Starter from your applications. Use Model library to download a listed model or add your own GGUF. The first image attachment downloads the optional local vision weights." \
+            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package, then open AI Starter from your applications. This beta adds multi-file and image attachments, queued messages, a live activity indicator, a Thinking menu, and model uninstall. Use Model library to download a listed model or add your own GGUF. The first image attachment downloads the optional local vision weights." \
             installers/*.exe installers/*.deb

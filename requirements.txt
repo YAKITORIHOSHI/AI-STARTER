@@ -1,3 +1,4 @@
 -r requirements-web.txt
 markdown-it-py==3.0.0
 Pillow==12.1.1
+pypdf==7.4.2

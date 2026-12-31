@@ -1,6 +1,6 @@
 # AI Starter (BETA)
 
-AI Starter is a desktop chat app for local GGUF models. It supports streamed replies, image attachments, web research with sources, automatic MCU Flasher skill selection, and context compaction.
+AI Starter is a desktop chat app for local GGUF models. It supports streamed replies, queued messages, file attachments, web research with sources, automatic MCU Flasher skill selection, and context compaction.
 
 ## Install
 
@@ -13,9 +13,11 @@ Both packages include the app, a local inference engine, and the browsing tools.
 
 ## Use the model library
 
-The library lists the Qwen Coder downloads in [AI-LINKS](AI-LINKS) and shows which files are on disk. Select **Download and load** for a listed model, or **+ Add GGUF** to register a model already on your computer. Registered models stay in their original folders. You can pause and resume a download.
+The library lists the Qwen Coder downloads in [AI-LINKS](AI-LINKS) and shows which files are on disk. Select **Download and load** for a listed model, or **+ Add GGUF** to register a model already on your computer. You can pause and resume a download. **Uninstall model** frees the disk space used by a model in the app library. For GGUFs in other folders, **Remove from library** removes the entry and keeps the original file.
 
-Select **Attach image** in a conversation to ask about a local image. The first image downloads the optional Qwen3-VL reader weights, which use about 2.3 GB of disk space. Image inference runs on your computer. **Browse web** authorizes web lookups, and explicit search requests can also open public sources.
+Select **Attach files** to include up to eight images or documents in a message. AI Starter reads text files, source code, CSV, DOCX, and PDFs with selectable text. The first image downloads the optional Qwen3-VL reader weights, which use about 2.3 GB of disk space. Attachment processing runs on your computer.
+
+**Send** stays available during a reply. Waiting messages run in order and carry their own attachments. The activity bar shows the current task. Use **Thinking** to show or hide the model's visible approach. **Browse web** authorizes web lookups, and explicit search requests can also open public sources.
 
 The MCU Flasher skill picker reads the skills from a local `PROJECT MCU Flasher by Naph - Stable Release` checkout next to the source folder, or in Downloads for the installed app.
 
