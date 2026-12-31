@@ -110,5 +110,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "AI Starter BETA $GITHUB_REF_NAME" \
-            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package, then open AI Starter from your applications. This beta adds multi-file and image attachments, queued messages, a live activity indicator, a Thinking menu, and model uninstall. Use Model library to download a listed model or add your own GGUF. The first image attachment downloads the optional local vision weights." \
+            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package, then open AI Starter from your applications. This beta includes a redesigned model table, downloads and model uninstall, mixed attachments, a message queue, a live activity bar, and a Thinking menu. The first image attachment downloads the optional local vision weights." \
             installers/*.exe installers/*.deb

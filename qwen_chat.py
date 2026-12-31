@@ -20,7 +20,8 @@ import textwrap
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
+from urllib.parse import urlsplit
 
 from attachments import IMAGE_SUFFIXES, MAX_ATTACHMENTS, read_document
 from chat_routing import (
@@ -741,7 +742,7 @@ class ChatWindow:
         style.configure("Send.TButton", background=ACCENT, foreground=BG,
                         lightcolor=ACCENT, darkcolor=ACCENT, bordercolor=ACCENT)
         style.map("Send.TButton", background=[("disabled", PANEL), ("active", "#ffdcad")],
-                  foreground=[("disabled", MUTED)])
+                  foreground=[("disabled", MUTED)], bordercolor=[("disabled", BORDER)])
         style.configure("TCheckbutton", background=BG, foreground=MUTED, font=(FONT, 10))
         style.map("TCheckbutton", background=[("active", BG)], foreground=[("active", TEXT)])
         style.configure("TCombobox", foreground=TEXT, fieldbackground=PANEL, background=PANEL,
@@ -751,9 +752,15 @@ class ChatWindow:
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
                         font=(FONT, 11), rowheight=47, bordercolor=BORDER, borderwidth=0,
                         lightcolor=PANEL, darkcolor=PANEL, relief="flat")
-        style.configure("Treeview.Heading", font=(FONT, 10, "bold"), background=RAIL, foreground=MUTED,
-                        bordercolor=BORDER, lightcolor=RAIL, darkcolor=RAIL, padding=(8, 6))
-        style.map("Treeview", background=[("selected", BORDER)], foreground=[("selected", TEXT)])
+        style.layout("Treeview.Heading", [
+            ("Treeheading.cell", {"sticky": "nswe"}),
+            ("Treeheading.padding", {"sticky": "nswe", "children": [
+                ("Treeheading.text", {"sticky": "we"}),
+            ]}),
+        ])
+        style.configure("Treeview.Heading", font=(FONT, 10, "bold"), background=BG, foreground=MUTED,
+                        padding=(9, 8))
+        style.map("Treeview", background=[("selected", "#344c66")], foreground=[("selected", TEXT)])
         style.configure("Vertical.TScrollbar", background=BORDER, troughcolor=PANEL,
                         bordercolor=PANEL, arrowcolor=MUTED)
         style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=BORDER,
@@ -917,32 +924,43 @@ class ChatWindow:
         ttk.Button(heading, text="+ Add GGUF", command=self.add_model).pack(side="right")
         list_frame = tk.Frame(self.picker, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         list_frame.pack(fill="x")
-        self.model_picker = ttk.Treeview(list_frame, columns=("size", "status"), selectmode="browse", height=7)
-        self.model_picker.heading("#0", text="Model", anchor="w")
+        self.model_picker = ttk.Treeview(
+            list_frame, columns=("name", "quantization", "size", "status"), show="headings",
+            selectmode="browse", height=1,
+        )
+        body_font = tkfont.Font(root=self.root, font=(FONT, 11))
+        heading_font = tkfont.Font(root=self.root, font=(FONT, 10, "bold"))
+        self.model_picker.heading("name", text="Model", anchor="w")
+        self.model_picker.heading("quantization", text="Quantization", anchor="center")
         self.model_picker.heading("size", text="Size", anchor="center")
-        self.model_picker.heading("status", text="Availability", anchor="w")
-        self.model_picker.column("#0", minwidth=160, width=360, stretch=True)
-        self.model_picker.column("size", minwidth=64, width=105, anchor="center", stretch=False)
-        self.model_picker.column("status", minwidth=90, width=132, stretch=False)
+        self.model_picker.heading("status", text="Status", anchor="center")
+        self.model_picker.column("name", minwidth=120, width=330, stretch=True)
+        widths = {
+            "quantization": heading_font.measure("Quantization") + 26,
+            "size": body_font.measure("999.9 GiB") + 28,
+            "status": body_font.measure("Available") + 36,
+        }
+        for column, width in widths.items():
+            self.model_picker.column(column, minwidth=width, width=width, anchor="center", stretch=False)
+        self.model_picker.tag_configure("alternate", background="#26354b")
         self.model_scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.model_picker.yview)
         self.model_picker.configure(yscrollcommand=self.model_scroll.set)
         self.model_picker.pack(side="left", fill="both", expand=True)
         self.model_picker.bind("<<TreeviewSelect>>", self.update_model_details)
         self.model_picker.bind("<Return>", self.load_model)
-        self.model_picker.bind("<Double-1>", self.load_model)
+        self.model_picker.bind("<Double-1>", self.activate_model_row)
         self.model_details = tk.StringVar(self.root)
         detail = tk.Label(self.picker, textvariable=self.model_details, bg=BG, fg=MUTED,
                           wraplength=520, justify="left", font=(FONT, 10))
-        detail.pack(anchor="w", pady=(10, 0))
-        self.picker.bind("<Configure>", lambda event: detail.configure(wraplength=max(200, event.width - 12)))
-        buttons = tk.Frame(self.picker, bg=BG)
-        buttons.pack(fill="x", pady=(16, 0))
+        buttons = tk.Frame(self.picker, bg=RAIL, padx=10, pady=9)
+        buttons.pack(fill="x")
         self.pick_button = ttk.Button(buttons, text="Load model", command=self.load_model,
                                       style="Send.TButton")
         self.pick_button.pack(side="right")
         self.uninstall_button = ttk.Button(buttons, text="Uninstall model", command=self.uninstall_selected_model)
-        self.uninstall_button.pack(side="right", padx=(0, 8))
         self.picker_secondary = ttk.Button(buttons)
+        detail.pack(anchor="w", pady=(10, 0))
+        self.picker.bind("<Configure>", lambda event: detail.configure(wraplength=max(200, event.width - 12)))
 
         self.loader = tk.Frame(self.setup, bg=PANEL, padx=26, pady=24,
                                highlightbackground=BORDER, highlightthickness=1)
@@ -987,21 +1005,28 @@ class ChatWindow:
             files = []
             empty_message = f"Could not read the model library. {error}"
         self.models = {str(index): item for index, item in enumerate(files)}
-        self.model_picker.configure(height=max(3, min(len(files), 8)))
-        if len(files) > 8:
+        self.model_picker.configure(height=max(1, min(len(files), 5)))
+        if len(files) > 5:
             self.model_scroll.pack(side="right", fill="y", before=self.model_picker)
         else:
             self.model_scroll.pack_forget()
         for row in self.model_picker.get_children():
             self.model_picker.delete(row)
-        for row, item in self.models.items():
-            installed = item.path.is_file()
-            size = item.path.stat().st_size if installed else MODEL_SIZES.get(item.path.name)
-            status = "In use" if installed and self.ready and item.path == self.model_path else (
-                "On disk" if installed else "Download available"
-            )
-            self.model_picker.insert("", "end", iid=row, text=self.model_label(item),
-                                     values=(f"{size / 1024 ** 3:.1f} GiB" if size else "—", status))
+        for index, (row, item) in enumerate(self.models.items()):
+            try:
+                size = item.path.stat().st_size
+                installed = True
+            except FileNotFoundError:
+                size = MODEL_SIZES.get(item.path.name)
+                installed = False
+            if installed:
+                status = "In use" if self.ready and item.path == self.model_path else "On disk"
+            else:
+                status = "Partial" if self.partial_download(item) else "Available"
+            name, _, quantization = self.model_label(item).partition(" · ")
+            size_label = f"{size / 1024 ** 3:.1f} GiB" if size else "—"
+            self.model_picker.insert("", "end", iid=row, values=(f"  {name}", quantization or "—", size_label, status),
+                                     tags=("alternate",) if index % 2 else ())
         self.picker_secondary.pack_forget()
         if self.ready:
             self.picker_secondary.configure(text="Back to chat", command=self.open_chat)
@@ -1020,7 +1045,7 @@ class ChatWindow:
         else:
             self.model_details.set(empty_message)
             self.pick_button.state(["disabled"])
-            self.uninstall_button.state(["disabled"])
+            self.uninstall_button.pack_forget()
             self.picker_secondary.focus_set()
 
     def model_label(self, item):
@@ -1030,19 +1055,32 @@ class ChatWindow:
         selected = self.model_picker.selection()
         return self.models.get(selected[0]) if selected else None
 
+    def activate_model_row(self, event):
+        if row := self.model_picker.identify_row(event.y):
+            self.model_picker.selection_set(row)
+            return self.load_model()
+
+    @staticmethod
+    def partial_download(item):
+        return item.url and item.path.with_suffix(".gguf.part").is_file()
+
     def update_model_details(self, _event=None):
         item = self.selected_model()
         if item is None:
             self.pick_button.state(["disabled"])
-            self.uninstall_button.state(["disabled"])
+            self.uninstall_button.pack_forget()
             return
         installed = item.path.is_file()
-        self.pick_button.configure(text="Load model" if installed else "Download and load")
+        action = "Load model" if installed else "Resume download" if self.partial_download(item) else "Download and load"
+        self.pick_button.configure(text=action)
         self.pick_button.state(["!disabled"] if installed or item.url else ["disabled"])
-        managed = library_owns(item.path, MODEL_DIR)
-        self.uninstall_button.configure(text="Uninstall model" if managed else "Remove from library")
-        self.uninstall_button.state(["!disabled"] if installed else ["disabled"])
-        self.model_details.set(str(item.path) if installed else "Download to your local model library.")
+        if installed:
+            managed = library_owns(item.path, MODEL_DIR)
+            self.uninstall_button.configure(text="Uninstall model" if managed else "Remove from library")
+            self.uninstall_button.pack(side="right", padx=(0, 8), after=self.pick_button)
+        else:
+            self.uninstall_button.pack_forget()
+        self.model_details.set(str(item.path) if installed else f"Download source · {urlsplit(item.url).hostname}")
 
     def add_model(self):
         filename = filedialog.askopenfilename(parent=self.root, title="Add a local GGUF",
