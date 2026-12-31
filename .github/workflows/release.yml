@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ai-starter-browsers
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/build/browsers
       VERSION: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +57,10 @@ jobs:
             choco install innosetup --no-progress -y
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          if (!(Test-Path $inno)) {
+            $inno = (Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" | Select-Object -First 1).FullName
+          }
+          if (!$inno -or !(Test-Path $inno)) { throw "ISCC.exe was not found." }
           python packaging/build.py --version $env:VERSION --llama "$env:RUNNER_TEMP/llama-b12977-bin-win-cpu-x64.zip" --browsers $env:PLAYWRIGHT_BROWSERS_PATH --wigolo "$env:RUNNER_TEMP/wigolo-win-x64.exe" --inno $inno
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installer = (Get-ChildItem release\*.exe).FullName
