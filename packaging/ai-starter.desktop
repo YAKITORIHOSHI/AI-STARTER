@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=AI Starter (BETA)
+Name=AI Starter
 Comment=Chat with local models, look up sources, and read images
 Exec=ai-starter
 Icon=ai-starter
 Terminal=false
-Categories=Utility;Development;
-StartupWMClass=AIStarter
+Categories=Utility;
+StartupWMClass=Aistarter

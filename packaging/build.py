@@ -24,12 +24,12 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
-def app_bundle(stage, archive, browsers, search):
+def app_bundle(stage, archive, browsers, search, version):
     dist = stage / "dist"
     options = [
         "--noconfirm", "--onedir", "--windowed", "--noupx", "--name", "AI-Starter",
         "--distpath", str(dist), "--workpath", str(stage / "work"), "--specpath", str(stage),
-        "--add-data", f"{ROOT / 'AI-LINKS'}:.", "--add-data", f"{ROOT / 'assets'}:assets",
+        "--add-data", f"{ROOT / 'AI-LINKS'}:.", "--add-data", f"{ROOT / 'assets/ai-starter.png'}:assets",
         "--collect-all", "playwright",
     ]
     if WINDOWS:
@@ -37,6 +37,7 @@ def app_bundle(stage, archive, browsers, search):
     run(sys.executable, "-m", "PyInstaller", *options, str(ROOT / "qwen_chat.py"))
     bundle = dist / "AI-Starter"
     internal = bundle / "_internal"
+    (internal / "APP_VERSION").write_text(version + "\n", encoding="utf-8")
     unpacked = stage / "llama-release"
     if WINDOWS:
         with zipfile.ZipFile(archive) as weights:
@@ -122,7 +123,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ai-starter-build-") as directory:
         stage = Path(directory)
-        bundle = app_bundle(stage, args.llama.resolve(), args.browsers.resolve(), args.wigolo.resolve())
+        bundle = app_bundle(stage, args.llama.resolve(), args.browsers.resolve(), args.wigolo.resolve(), version)
         if WINDOWS:
             name = f"AI-Starter-{version}-Windows-x64-Setup"
             run(str(args.inno), f"/DAppVersion={version}", f"/DBundleDir={bundle}",

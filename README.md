@@ -1,15 +1,25 @@
-# AI Starter (BETA)
+# AI Starter
 
-AI Starter is a desktop chat app for local GGUF models. It supports streamed replies, queued messages, file attachments, web research with sources, automatic MCU Flasher skill selection, and context compaction.
+AI Starter is a desktop chat app for local GGUF models. It supports Markdown replies, queued messages, file attachments, web research with sources, automatic MCU Flasher skill selection, and context compaction.
+
+![AI Starter's model library showing the Qwen Coder downloads, Add GGUF button, and app update control](assets/app-preview.png)
 
 ## Install
 
-Get your beta installer from [GitHub Releases](https://github.com/YAKITORIHOSHI/AI-STARTER/releases).
+Get your installer from the [latest GitHub release](https://github.com/YAKITORIHOSHI/AI-STARTER/releases/latest).
 
 - **Windows x64**. Run the setup executable, then open **AI Starter** from Start or the desktop shortcut.
 - **Linux amd64**. Open the Debian package with your package installer, or run `sudo apt install ./ai-starter_<version>_amd64.deb`. Then open **AI Starter** from your applications menu.
 
 Both packages include the app, a local inference engine, and the browsing tools. GGUF model weights download separately through the model library.
+
+## Start a conversation
+
+1. Open **Model library**, choose a model, and select **Download and load**. Use **+ Add GGUF** for a model you already have.
+2. Wait for the model to load, type a message, and press Enter. Try “Show me an Arduino Uno R4 example that blinks the built-in LED and explain how it works.”
+3. Use **Attach files** to ask about your own code or images. Turn on **Browse web** when you want sources.
+
+Installed copies check for new GitHub releases and download the matching installer. Select **Install and restart** when an update is ready. Save anything you want to keep from the current chat before restarting.
 
 ## Use the model library
 

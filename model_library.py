@@ -120,14 +120,14 @@ def download_lock(path):
 
 
 @contextmanager
-def model_response(url, method, headers, cancel):
+def https_response(url, method, headers, cancel):
     upstream = {}
     for _ in range(8):
         if cancel.is_set():
             raise InterruptedError
         parts, host, port, addresses = public_target(url)
         if parts.scheme != "https":
-            raise ValueError("Model downloads require HTTPS.")
+            raise ValueError("Downloads require HTTPS.")
         target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         connection = PublicConnection(host, port, addresses, secure=True, timeout=18)
         try:
@@ -149,11 +149,11 @@ def model_response(url, method, headers, cancel):
                 return
         finally:
             connection.close()
-    raise RuntimeError("The model host redirected too many times.")
+    raise RuntimeError("The download redirected too many times.")
 
 
 def _download_chunk(url, partial, offset, total, progress, cancel):
-    with model_response(url, "GET", {"Range": f"bytes={offset}-"}, cancel) as (response, _):
+    with https_response(url, "GET", {"Range": f"bytes={offset}-"}, cancel) as (response, _):
         if response.status == 206:
             match = re.fullmatch(r"bytes (\d+)-\d+/(\d+)", response.getheader("Content-Range", ""))
             if not match or int(match[1]) != offset or int(match[2]) != total:
@@ -188,7 +188,7 @@ def download_model(url, path, progress, cancel):
     with download_lock(path.with_suffix(".gguf.lock")):
         if path.is_file() and is_gguf(path):
             return
-        with model_response(url, "HEAD", {}, cancel) as (response, upstream):
+        with https_response(url, "HEAD", {}, cancel) as (response, upstream):
             size = upstream.get("X-Linked-Size") or response.getheader("Content-Length")
             digest = upstream.get("X-Linked-ETag", "").strip('"')
             if not size or not size.isdigit() or int(size) < 24 or response.status >= 400:

@@ -23,6 +23,7 @@ import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 from urllib.parse import urlsplit
 
+from app_updates import UpdatePanel
 from attachments import IMAGE_SUFFIXES, MAX_ATTACHMENTS, read_document
 from chat_routing import (
     Research, candidate_skills, choose_route, clean_query, requests_web, skill_descriptions, topic_words,
@@ -41,6 +42,8 @@ else:
 
 
 RESOURCE_DIR = Path(__file__).resolve().parent
+VERSION_FILE = RESOURCE_DIR / "APP_VERSION"
+APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.is_file() else ""
 if getattr(sys, "frozen", False):
     data_root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) if os.name == "nt" else Path(
         os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
@@ -725,7 +728,7 @@ class ChatWindow:
         self.model_name = tk.StringVar(root, "No model loaded")
         self.queue_status = tk.StringVar(root)
 
-        root.title("AI Starter (BETA)")
+        root.title("AI Starter")
         root.geometry("1180x790")
         root.minsize(825, 570)
         root.configure(bg=BG)
@@ -775,7 +778,7 @@ class ChatWindow:
         if icon_file.is_file():
             icon = tk.PhotoImage(file=icon_file)
             self.icon = icon.subsample(max(1, icon.width() // 38))
-            root.iconphoto(True, self.icon)
+            root.iconphoto(True, icon, self.icon)
             tk.Label(brand, image=self.icon, bg=RAIL).pack(side="left", padx=(0, 8))
         brand_text = tk.Frame(brand, bg=RAIL)
         brand_text.pack(side="left")
@@ -914,6 +917,12 @@ class ChatWindow:
         self.new_chat()
         self.build_setup()
         self.select_model()
+        self.updater = UpdatePanel(root, rail, APP_VERSION, self.can_restart, MUTED, (FONT, 10)) if APP_VERSION else None
+
+    def can_restart(self):
+        return self.cancel is None and self.download_cancel is None and (
+            self.ready or self.load_cancel is None or self.load_cancel.is_set()
+        )
 
     def build_setup(self):
         self.setup = tk.Frame(self.workspace, bg=BG)
@@ -1572,6 +1581,8 @@ def main():
         root.mainloop()
     finally:
         app.shutdown()
+        if app.updater is not None:
+            app.updater.close()
 
 
 if __name__ == "__main__":

@@ -44,7 +44,10 @@ jobs:
           dpkg-deb -x release/*.deb "$RUNNER_TEMP/install-test"
           test -x "$RUNNER_TEMP/install-test/usr/bin/ai-starter"
           test -s "$RUNNER_TEMP/install-test/usr/share/icons/hicolor/256x256/apps/ai-starter.png"
+          grep -Fx "${VERSION#v}" "$RUNNER_TEMP/install-test/opt/ai-starter/_internal/APP_VERSION"
+          grep -Fx 'Name=AI Starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           grep -Fx 'Icon=ai-starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
+          grep -Fx 'StartupWMClass=Aistarter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb xauth)
           code=0
           xvfb-run -a timeout 8 "$RUNNER_TEMP/install-test/opt/ai-starter/AI-Starter" || code=$?
@@ -68,24 +71,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installer = (Get-ChildItem release\*.exe).FullName
           $target = Join-Path $env:RUNNER_TEMP "installed-ai-starter"
-          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $target))
-          $result = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          $programs = [Environment]::GetFolderPath('Programs')
+          $legacy = Join-Path $programs 'AI Starter (BETA).lnk'
+          Set-Content -Path $legacy -Value 'Previous shortcut'
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RELAUNCH=1', ('/DIR="{0}"' -f $target))
+          $result = Start-Process -FilePath $installer -ArgumentList $arguments -PassThru
+          if (!$result.WaitForExit(90000)) { throw "Installer timed out." }
           if ($result.ExitCode -ne 0) { throw "Installer exited with $($result.ExitCode)" }
           $executable = Join-Path $target 'AI-Starter.exe'
+          $shortcut = Join-Path $programs 'AI Starter.lnk'
+          if (Test-Path $legacy) { throw "The old Start shortcut was left behind." }
+          if (!(Test-Path $shortcut)) { throw "The Start shortcut is missing." }
+          $shell = New-Object -ComObject WScript.Shell
+          if ($shell.CreateShortcut($shortcut).TargetPath -ne $executable) { throw "The Start shortcut has the wrong target." }
+          if ((Get-Content (Join-Path $target '_internal\APP_VERSION')).Trim() -ne ($env:VERSION -replace '^v', '')) {
+            throw "The installed app version is incorrect."
+          }
           python -c 'import pefile,sys; assert all(any(item.id == 14 for item in pefile.PE(path).DIRECTORY_ENTRY_RESOURCE.entries) for path in sys.argv[1:])' $installer $executable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $app = Start-Process $executable -PassThru
           try {
-            $window = $false
             for ($i = 0; $i -lt 24; $i++) {
               Start-Sleep -Milliseconds 500
-              $app.Refresh()
-              if ($app.HasExited) { throw "App exited with $($app.ExitCode)" }
-              if ($app.MainWindowTitle -eq 'AI Starter (BETA)') { $window = $true; break }
+              $window = Get-Process -Name 'AI-Starter' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -eq $executable -and $_.MainWindowTitle -eq 'AI Starter' }
+              if ($window) { break }
             }
-            if (!$window) { throw "The AI Starter window did not open." }
+            if (!$window) { throw "The installer did not reopen AI Starter." }
           } finally {
-            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+            Get-Process -Name 'AI-Starter' -ErrorAction SilentlyContinue |
+              Where-Object Path -eq $executable | Stop-Process
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -108,7 +122,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "AI Starter BETA $GITHUB_REF_NAME" \
-            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package, then open AI Starter from your applications. This beta includes a redesigned model table, downloads and model uninstall, mixed attachments, a message queue, a live activity bar, and a Thinking menu. The first image attachment downloads the optional local vision weights." \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "AI Starter $GITHUB_REF_NAME" \
+            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package. AI Starter checks GitHub for packaged updates and lets you install them from the app. Download a GGUF model from the model library to start chatting." \
             installers/*.exe installers/*.deb
