@@ -4,7 +4,7 @@ import unittest
 from threading import Event
 from unittest.mock import patch
 
-from web_browser import fetch_document, message_urls, public_target
+from web_browser import SearchHit, browse, fetch_document, message_urls, public_target
 
 
 class WebBrowserTest(unittest.TestCase):
@@ -17,6 +17,21 @@ class WebBrowserTest(unittest.TestCase):
         with patch("web_browser.socket.getaddrinfo", return_value=addresses):
             with self.assertRaisesRegex(ValueError, "public Internet"):
                 public_target("https://example.org/")
+
+    def test_automatic_search_filters_off_topic_suggested_links(self):
+        board = SearchHit("https://docs.arduino.cc/hardware/uno-r4-minima", "Arduino UNO R4 Minima", "Arduino UNO R4 specs")
+        with (
+            patch("web_browser.WEB_AVAILABLE", True),
+            patch("web_browser.sync_playwright") as playwright,
+            patch("web_browser.search_results", return_value=[board]),
+            patch("web_browser.load_page", side_effect=lambda page, url, *args: url),
+        ):
+            browser = playwright.return_value.__enter__.return_value.chromium.launch.return_value
+            page = browser.new_context.return_value.new_page.return_value
+            page.title.side_effect = ["HEY email", board.title]
+            page.locator.return_value.first.inner_text.side_effect = ["Email and calendar", "Arduino UNO R4 specifications"]
+            pages = browse(Event(), query="Arduino UNO R4 specifications", topic="Arduino UNO R4", links=("https://www.hey.com/",))
+            self.assertEqual([source.url for source in pages], [board.url])
 
     def test_redirects_are_checked_before_a_new_connection(self):
         def resolve(host, port, **kwargs):

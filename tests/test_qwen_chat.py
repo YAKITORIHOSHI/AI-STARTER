@@ -6,6 +6,7 @@ from threading import Event
 import tkinter as tk
 from unittest.mock import Mock, patch
 
+from model_library import remember_loaded_model
 from qwen_chat import (
     ChatWindow, LocalModel, MARKDOWN, REPLY_TOKENS, SKILL_CHARS, chat_messages, markdown_spans,
     mcu_skills, reference_excerpt, reply_parts, thinking_options,
@@ -32,14 +33,50 @@ class ChatTest(unittest.TestCase):
             app.stop_button.pack(side="left", padx=(0, 7))
             root.update()
 
-            self.assertTrue(app.web_toggle.winfo_ismapped())
-            self.assertEqual(app.web_toggle.winfo_width(), app.web_toggle.winfo_reqwidth())
+            self.assertEqual(app.transcript.winfo_rootx(), app.entry.winfo_rootx())
+            self.assertEqual(app.attach_button.winfo_rooty(), app.action.winfo_rooty())
+            self.assertEqual(app.skill_picker.winfo_width(), app.skill_picker.winfo_reqwidth())
             self.assertTrue(app.stop_button.winfo_ismapped())
             self.assertTrue(app.action.winfo_ismapped())
             self.assertTrue(app.entry_hint.winfo_ismapped())
+            self.assertEqual(app.entry_hint.winfo_y(), app.entry.bbox("1.0")[1])
             app.entry.insert("1.0", "A new message")
             root.update()
             self.assertFalse(app.entry_hint.winfo_ismapped())
+
+            app.ready, app.cancel = True, Event()
+            with patch("qwen_chat.filedialog.askdirectory", return_value=folder) as choose:
+                app.choose_workspace()
+                self.assertTrue(choose.call_args.kwargs["mustexist"])
+            app.send()
+            app.clear_workspace()
+            self.assertEqual(app.pending[0].work_directory, Path(folder).resolve())
+            self.assertIsNone(app.work_directory)
+
+    def test_startup_preloads_the_last_model_on_its_saved_device(self):
+        try:
+            root = tk.Tk(className="AIStarter")
+        except tk.TclError:
+            self.skipTest("A desktop display is required.")
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            model = directory / "local.gguf"
+            model.touch()
+            remember_loaded_model(directory / "last-model.json", model, True)
+            with (
+                patch("qwen_chat.MODEL_DIR", directory),
+                patch("qwen_chat.MODEL_REGISTRY", directory / "added-models.json"),
+                patch("qwen_chat.APP_VERSION", ""),
+                patch.object(root, "after") as schedule,
+            ):
+                app = ChatWindow(root, "llama-server")
+                self.addCleanup(app.progress.stop)
+                self.assertEqual(app.model_path, model)
+                self.assertTrue(app.use_gpu.get())
+                self.assertFalse(app.ready)
+                self.assertEqual(app.entry.cget("state"), "disabled")
+                schedule.assert_called_once_with(30, app.start_model, app.load_cancel)
 
     def test_inference_device_selection(self):
         for use_gpu in (False, True):
@@ -49,6 +86,7 @@ class ChatTest(unittest.TestCase):
                 model.start(Path("model.gguf"), projector=Path("projector.gguf"))
                 command = start.call_args.args[0]
                 self.assertEqual(command[command.index("-ngl") + 1], "auto" if use_gpu else "0")
+                self.assertEqual(command[command.index("--sleep-idle-seconds") + 1], "-1")
                 if use_gpu:
                     self.assertEqual(model.device_label(), "CPU · No layers offloaded to GPU")
                     model.log.write_text("load_tensors: offloaded 25/49 layers to GPU\n", encoding="utf-8")
@@ -117,7 +155,7 @@ class ChatTest(unittest.TestCase):
 
     def test_compaction_keeps_recent_turns_and_replaces_older_context(self):
         model = LocalModel.__new__(LocalModel)
-        model.prompt_tokens = Mock(side_effect=lambda messages, _: sum(len(item["content"]) for item in messages))
+        model.prompt_tokens = Mock(side_effect=lambda messages, _, thinking: sum(len(item["content"]) for item in messages))
         model.summarize = Mock(return_value="The project codename is Cedar.")
         old = ("a" * 3500, "Recorded.")
         recent = ("b" * 3000, "Understood.")
@@ -146,7 +184,6 @@ class ChatTest(unittest.TestCase):
         model.summarize.assert_not_called()
         self.assertTrue(updates.empty())
 
-    @unittest.skipIf(MARKDOWN is None, "Markdown renderer is unavailable")
     def test_markdown_and_plain_text(self):
         from markdown_it.tree import SyntaxTreeNode
 
@@ -158,3 +195,31 @@ class ChatTest(unittest.TestCase):
         self.assertIn(("  int ledPin = 13;\n", ("md_code",)), spans)
         self.assertNotIn("```", "".join(text for text, _ in spans))
         self.assertEqual(reply_parts(source, finished=True), ("", source))
+
+    def test_workspace_excerpts_are_provided_with_relative_paths(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder).resolve()
+            project = directory / "project"
+            (project / "src").mkdir(parents=True)
+            (project / "src" / "runner.py").write_text("project_port = 4834\n", encoding="utf-8")
+            (project / "README.md").write_text("Run the project using the runner.", encoding="utf-8")
+            (project / ".env").write_text("PRIVATE_VALUE=hidden\n", encoding="utf-8")
+            outside = directory / "outside.py"
+            outside.write_text("outside_value = 5273\n", encoding="utf-8")
+            try:
+                (project / "link.py").symlink_to(outside)
+            except OSError:
+                pass
+            model = LocalModel.__new__(LocalModel)
+            model.prompt_tokens = Mock(return_value=100)
+            model.text_tokens = Mock(return_value=100)
+            model.stream = Mock(return_value=iter(["The project uses port 4834."]))
+            with patch("qwen_chat.browse") as browse:
+                model.generate([], "", "Answer offline. What port does src/runner.py use?", False, SimpleQueue(),
+                               Event(), work_directory=project)
+                browse.assert_not_called()
+            prompt = model.stream.call_args.args[0][-1]["content"]
+            self.assertIn("Workspace file · src/runner.py\nproject_port = 4834", prompt)
+            self.assertNotIn("PRIVATE_VALUE", prompt)
+            self.assertNotIn("link.py", prompt)
+            self.assertNotIn("outside_value", prompt)

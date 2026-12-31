@@ -17,7 +17,7 @@ Both packages include the app, a local inference engine, and the browsing tools.
 
 1. Open **Model library**, choose a model, and select **Download and load**. Use **+ Add GGUF** for a model you already have.
 2. Wait for the model to load, type a message, and press Enter. Try “Show me an Arduino Uno R4 example that blinks the built-in LED and explain how it works.”
-3. Use **Attach files** to ask about your own code or images. Turn on **Browse web** when you want sources.
+3. Choose **Workspace…** in the sidebar to work with a project folder, or use **Attach files** to include specific files or images. AI Starter looks up public sources when your request needs them. Replies render Markdown automatically.
 
 Installed copies check for new GitHub releases and download the matching installer. Select **Install and restart** when an update is ready. Save anything you want to keep from the current chat before restarting.
 
@@ -29,9 +29,15 @@ The library lists the Qwen Coder downloads in [AI-LINKS](AI-LINKS) and shows whi
 
 Turn on **Use GPU** in the model library, then load or reload your model. The Windows and Debian installers include Vulkan support and use your installed graphics driver. The sidebar shows how many layers are on the GPU. A large model can run across the GPU and CPU if it exceeds available VRAM. Leave the toggle off to run on the CPU.
 
+AI Starter restores the last successfully loaded model and its CPU or GPU setting when you reopen the app. Once warmed up, the model stays loaded for the session or until you switch models.
+
+## Work with local files
+
+**Workspace…** opens a folder picker. Ask about the project or name a relative path such as `src/main.py` to prioritize that file. AI Starter reads excerpts from supported local files in the selected folder. Use **Clear** beside the workspace button to remove the selection. The workspace applies to the current app session.
+
 Select **Attach files** to include up to eight images or documents in a message. AI Starter reads text files, source code, CSV, DOCX, and PDFs with selectable text. The first image downloads the optional Qwen3-VL reader weights, which use about 2.3 GB of disk space. Attachment processing runs on your computer.
 
-**Send** stays available during a reply. Waiting messages run in order and carry their own attachments. The activity bar shows the current task. Use **Thinking** to show or hide the model's visible approach. **Browse web** authorizes web lookups, and explicit search requests can also open public sources.
+**Send** stays available during a reply. Waiting messages run in order and carry their own attachments and workspace selection. The activity bar shows the current task. Use **Thinking** to show or hide the model's visible approach. Ask for current facts or provide a page to read when you need web sources.
 
 The MCU Flasher skill picker reads the skills from a local `PROJECT MCU Flasher by Naph - Stable Release` checkout next to the source folder, or in Downloads for the installed app.
 

@@ -1,9 +1,13 @@
 """Read supported local documents as text for the chat model."""
 
 import codecs
+from itertools import islice
+import os
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
+
+from chat_routing import topic_words
 
 try:
     from pypdf import PdfReader
@@ -17,6 +21,50 @@ MAX_BYTES = 24 * 1024 * 1024
 MAX_CHARS = 80_000
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"})
 WORD_NAMESPACE = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+WORKSPACE_SUFFIXES = frozenset("""
+    .c .cc .cfg .cpp .cs .css .csv .docx .go .h .hpp .html .ini .ino .java .js .json .jsx .kt
+    .lua .md .pdf .php .py .rb .rs .rst .sh .sql .svelte .swift .toml .ts .tsx .txt .vue .xml .yaml .yml
+""".split())
+WORKSPACE_IGNORED = frozenset({"__pycache__", "build", "dist", "node_modules", "target", "vendor", "venv"})
+
+
+def workspace_files(directory, question, cancel):
+    prompt = question.casefold().replace("\\", "/")
+    terms = topic_words(question)
+    ranked = []
+    # shortcut: scan up to 256 directories, add a project index for larger workspaces.
+    for folder, folders, names in islice(os.walk(directory), 256):
+        if cancel.is_set():
+            raise InterruptedError
+        root = Path(folder)
+        try:
+            inside_workspace = root.resolve() == root
+        except (OSError, RuntimeError):
+            inside_workspace = False
+        if not inside_workspace:
+            folders.clear()
+            continue
+        folders[:] = sorted(name for name in folders if not name.startswith(".") and name.casefold() not in WORKSPACE_IGNORED)
+        for name in names:
+            if cancel.is_set():
+                raise InterruptedError
+            path = root / name
+            filename = name.casefold()
+            if name.startswith(".") or (path.suffix.lower() not in WORKSPACE_SUFFIXES
+                                        and filename not in {"dockerfile", "makefile", "readme"}):
+                continue
+            relative = path.relative_to(directory)
+            relative_name = relative.as_posix().casefold()
+            score = (
+                "/" in relative_name and relative_name in prompt,
+                filename in prompt,
+                len(topic_words(relative.with_suffix("").as_posix()) & terms),
+                filename.startswith("readme"),
+                -len(relative.parts),
+            )
+            ranked.append((score, path))
+    ranked.sort(reverse=True)
+    return [path for _, path in ranked]
 
 
 def pdf_text(path, cancel):

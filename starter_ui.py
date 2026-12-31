@@ -56,7 +56,6 @@ class StarterTheme:
         style.configure("Rail.Card.TFrame", background=RAIL)
         style.configure("Inset.TFrame", background=PANEL)
 
-        self.switch("", BG)
         self.switch("Panel.", PANEL)
         self.configure_dropdowns()
         self.configure_table()

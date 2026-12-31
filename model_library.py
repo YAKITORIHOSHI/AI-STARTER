@@ -78,6 +78,24 @@ def remember_model(path, registry):
     update_registration(path, registry, add=True)
 
 
+def read_last_model(settings):
+    try:
+        data = json.loads(settings.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, False
+    if isinstance(data, dict) and isinstance(data.get("path"), str) and isinstance(data.get("use_gpu"), bool):
+        return Path(data["path"]), data["use_gpu"]
+    return None, False
+
+
+def remember_loaded_model(settings, path, use_gpu):
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    with download_lock(settings.with_suffix(".lock")):
+        staging = settings.with_suffix(".tmp")
+        staging.write_text(json.dumps({"path": str(path), "use_gpu": use_gpu}) + "\n", encoding="utf-8")
+        staging.replace(settings)
+
+
 def update_registration(path, registry, *, add):
     registry.parent.mkdir(parents=True, exist_ok=True)
     with download_lock(registry.with_suffix(".lock")):

@@ -21,8 +21,21 @@ PROJECT_WORDS = frozenset("""
 """.split())
 QUERY_DETAILS = frozenset("documentation latest official spec specs specification specifications technical".split())
 SEARCH_REQUEST = re.compile(
-    r"\b(search for|search the web|look up|find online|check online|browse the web|official specs)\b"
-    r"|^\s*(?:please\s+)?(?:search|google|browse)\b", re.IGNORECASE
+    r"^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
+    r"(?:search (?:the (?:web|internet)|online)|browse (?:the (?:web|internet)|online)"
+    r"|(?:look up|find|check) online|google for)\b", re.IGNORECASE
+)
+LINK_REQUEST = re.compile(
+    r"^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:open|read|visit|fetch|check|summari[sz]e)"
+    r"\s+(?:(?:the )?(?:page|link|article) at\s+)?(?:<|\[[^\]]+\]\()?https?://", re.IGNORECASE
+)
+OFFLINE_REQUEST = re.compile(
+    r"\b(?:offline only|(?:answer|respond|reply) offline|(?:no|without) (?:web (?:browsing|search)|internet)"
+    r"|(?:do not|don['’]t) (?:browse|search online|(?:use|search) (?:the )?(?:web|internet)))\b", re.IGNORECASE
+)
+CASUAL_MESSAGE = re.compile(
+    r"\s*(?:(?:hey|hi|hello)(?: there)?|good (?:morning|afternoon|evening)|"
+    r"thank(?:s| you)(?: very much)?|ok(?:ay)?|cool|great|nice)[!?.\s]*", re.IGNORECASE
 )
 
 
@@ -88,13 +101,7 @@ def clean_query(text):
     )[:160].strip()
 
 
-def requests_web(question):
-    return bool(SEARCH_REQUEST.search(question) or re.search(
-        r"\b(?:open|read|visit|fetch|check)\s+(?:the (?:page |link )?at\s+)?https?://", question, re.IGNORECASE
-    ))
-
-
-def choose_route(proposed, candidates, question, research, allow_web):
+def choose_route(proposed, candidates, question, research, allow_web, urls=()):
     skill = proposed.get("skill", "")
     if not isinstance(skill, str) or skill not in candidates:
         skill = ""
@@ -108,18 +115,13 @@ def choose_route(proposed, candidates, question, research, allow_web):
         return Route(skill=skill)
 
     latest = topic_words(question)
-    vague = len(latest) <= 1
-    explicit = requests_web(question)
     action = proposed.get("action", "none")
-    if action not in ("search", "reuse", "none"):
-        action = "none"
-    if explicit:
+    if action == "open" and urls:
+        return Route(skill=skill, action="open", links=tuple(urls))
+    if SEARCH_REQUEST.match(question):
         action = "search"
-    elif research.topic:
-        if not latest and research.pages and action == "search":
-            action = "reuse"
-        elif vague and not research.pages and question.strip().strip(".!").casefold() not in {"thanks", "thank you", "ok", "okay"}:
-            action = "search"
+    elif not latest and research.pages and action == "search":
+        action = "reuse"
     if action == "reuse":
         if research.pages:
             return Route(skill=skill, action=action, topic=research.topic)
@@ -135,7 +137,7 @@ def choose_route(proposed, candidates, question, research, allow_web):
         proposed = {}
         topic = ""
         query = ""
-    if vague and research.topic:
+    if research.topic and latest <= topic_words(research.topic):
         if not topic_words(query) & topic_words(research.topic):
             query = research.query
         topic = research.topic
@@ -148,6 +150,6 @@ def choose_route(proposed, candidates, question, research, allow_web):
     domain = domain.strip().lower() if isinstance(domain, str) else ""
     if not re.fullmatch(r"(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,24}", domain):
         domain = ""
-    urls = proposed.get("links", [])
-    links = tuple(url for url in urls[:2] if isinstance(url, str) and url.startswith("https://")) if isinstance(urls, list) else ()
+    suggested = proposed.get("links", [])
+    links = tuple(url for url in suggested[:2] if isinstance(url, str) and url.startswith("https://")) if isinstance(suggested, list) else ()
     return Route(skill, action, topic, query, domain, links)

@@ -260,14 +260,12 @@ def canonical_url(url):
     return f"{parts.scheme}://{host}{parts.path.rstrip('/')}" + (f"?{query}" if query else "")
 
 
-def browse(question, cancel, *, query="", topic="", domain="", links=()):
+def browse(cancel, *, urls=(), query="", topic="", domain="", links=()):
     if not WEB_AVAILABLE:
         raise RuntimeError("Web browsing requires Playwright. Start the app with run_qwen_chat.sh.")
     deadline = time.monotonic() + 30
-    requested = message_urls(question)
-    query = query or clean_query(question)
     topic = topic or query
-    if not requested and not topic_words(query):
+    if not urls and not topic_words(query):
         raise ValueError("A specific search topic is needed before browsing.")
     try:
         with sync_playwright() as playwright:
@@ -285,8 +283,8 @@ def browse(question, cancel, *, query="", topic="", domain="", links=()):
                 errors = []
                 visited = set()
 
-                def read_urls(urls):
-                    for url in urls:
+                def read_urls(links_to_read):
+                    for url in links_to_read:
                         if cancel.is_set() or len(pages) == MAX_PAGES or time.monotonic() >= deadline:
                             break
                         try:
@@ -304,7 +302,7 @@ def browse(question, cancel, *, query="", topic="", domain="", links=()):
                                 heading = page.locator("h1").first
                                 title = heading.inner_text(timeout=1000).strip() if heading.count() else ""
                             title = title or urlsplit(final_url).hostname
-                            if not requested and not topic_match(topic, title, final_url, text):
+                            if not urls and not topic_match(topic, title, final_url, text):
                                 continue
                             if all(canonical_url(item.url) != canonical_url(final_url) for item in pages):
                                 pages.append(WebPage(final_url, title, text[:40000]))
@@ -313,8 +311,8 @@ def browse(question, cancel, *, query="", topic="", domain="", links=()):
                         except (*READ_ERRORS, PlaywrightError) as error:
                             errors.append(str(error))
 
-                if requested:
-                    read_urls(requested)
+                if urls:
+                    read_urls(urls)
                 else:
                     attempts = list(dict.fromkeys(((query, domain), (clean_query(topic), ""))))
                     for index, (phrase, scope) in enumerate(attempts):
@@ -332,7 +330,7 @@ def browse(question, cancel, *, query="", topic="", domain="", links=()):
                 if cancel.is_set():
                     raise InterruptedError
                 if not pages:
-                    if requested:
+                    if urls:
                         detail = errors[0] if errors else "No readable pages were returned."
                         raise RuntimeError(f"Web browsing could not read the requested pages. {detail}")
                     raise RuntimeError(f"The search did not verify any relevant pages for {topic}.")
