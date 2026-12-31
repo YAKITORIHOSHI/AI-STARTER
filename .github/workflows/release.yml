@@ -75,7 +75,7 @@ jobs:
               Start-Sleep -Milliseconds 500
               $app.Refresh()
               if ($app.HasExited) { throw "App exited with $($app.ExitCode)" }
-              if ($app.MainWindowTitle -eq 'AI Starter') { $window = $true; break }
+              if ($app.MainWindowTitle -eq 'AI Starter (BETA)') { $window = $true; break }
             }
             if (!$window) { throw "The AI Starter window did not open." }
           } finally {
@@ -102,7 +102,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "AI Starter $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "AI Starter BETA $GITHUB_REF_NAME" \
             --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package, then open AI Starter from your applications. Use Model library to download a listed model or add your own GGUF. The first image attachment downloads the optional local vision weights." \
             installers/*.exe installers/*.deb

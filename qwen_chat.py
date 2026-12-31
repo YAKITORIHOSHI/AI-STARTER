@@ -686,7 +686,7 @@ class ChatWindow:
         self.model_name = tk.StringVar(root, "No model loaded")
         self.attachment_name = tk.StringVar(root)
 
-        root.title("AI Starter")
+        root.title("AI Starter (BETA)")
         root.geometry("1180x790")
         root.minsize(825, 570)
         root.configure(bg=BG)
@@ -731,8 +731,12 @@ class ChatWindow:
             self.icon = icon.subsample(max(1, icon.width() // 38))
             root.iconphoto(True, self.icon)
             tk.Label(brand, image=self.icon, bg=RAIL).pack(side="left", padx=(0, 8))
-        tk.Label(brand, text="AI Starter", bg=RAIL, fg=TEXT,
-                 font=(FONT, 19, "bold")).pack(side="left")
+        brand_text = tk.Frame(brand, bg=RAIL)
+        brand_text.pack(side="left")
+        tk.Label(brand_text, text="AI Starter", bg=RAIL, fg=TEXT,
+                 font=(FONT, 19, "bold")).pack(anchor="w")
+        tk.Label(brand_text, text="BETA", bg="#3c332a", fg=ACCENT, padx=5, pady=1,
+                 font=(FONT, 8, "bold")).pack(anchor="w", pady=(2, 0))
         self.new_button = ttk.Button(rail, text="New chat", command=self.new_chat, style="Send.TButton")
         self.new_button.pack(fill="x", padx=19, pady=(0, 8))
         self.models_button = ttk.Button(rail, text="Model library", command=self.select_model)

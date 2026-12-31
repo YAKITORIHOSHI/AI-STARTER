@@ -89,8 +89,9 @@ def debian_package(bundle, stage, output, version):
     )
     control = package / "DEBIAN" / "control"
     control.parent.mkdir()
+    debian_version = version.replace("-beta.", "~beta.")
     control.write_text(
-        f"Package: ai-starter\nVersion: {version}\nSection: utils\nPriority: optional\n"
+        f"Package: ai-starter\nVersion: {debian_version}\nSection: utils\nPriority: optional\n"
         "Architecture: amd64\nMaintainer: YAKITORIHOSHI\n"
         f"Depends: {depends}\n"
         "Homepage: https://github.com/YAKITORIHOSHI/AI-STARTER\n"
@@ -113,8 +114,8 @@ def main():
     parser.add_argument("--inno", type=Path)
     args = parser.parse_args()
     version = args.version.removeprefix("v")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        parser.error("Use a version such as 0.1.0.")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-beta\.\d+)?", version):
+        parser.error("Use a version such as 0.1.3-beta.1.")
     if WINDOWS and args.inno is None:
         parser.error("Windows packaging requires the path to ISCC.exe.")
     output = args.output.resolve()

@@ -1,10 +1,10 @@
-# AI Starter
+# AI Starter (BETA)
 
 AI Starter is a desktop chat app for local GGUF models. It supports streamed replies, image attachments, web research with sources, automatic MCU Flasher skill selection, and context compaction.
 
 ## Install
 
-Get your installer from [GitHub Releases](https://github.com/YAKITORIHOSHI/AI-STARTER/releases).
+Get your beta installer from [GitHub Releases](https://github.com/YAKITORIHOSHI/AI-STARTER/releases).
 
 - **Windows x64**. Run the setup executable, then open **AI Starter** from Start or the desktop shortcut.
 - **Linux amd64**. Open the Debian package with your package installer, or run `sudo apt install ./ai-starter_<version>_amd64.deb`. Then open **AI Starter** from your applications menu.
