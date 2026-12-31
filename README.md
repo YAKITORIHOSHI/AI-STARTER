@@ -2,7 +2,7 @@
 
 AI Starter is a desktop chat app for local GGUF models. It supports Markdown replies, queued messages, file attachments, web research with sources, automatic MCU Flasher skill selection, and context compaction.
 
-![AI Starter's model library showing the Qwen Coder downloads, Add GGUF button, and app update control](assets/app-preview.png)
+![AI Starter's model library showing the Qwen Coder downloads, Use GPU toggle, and app update control](assets/app-preview.png)
 
 ## Install
 
@@ -25,6 +25,8 @@ Installed copies check for new GitHub releases and download the matching install
 
 The library lists the Qwen Coder downloads in [AI-LINKS](AI-LINKS) and shows which files are on disk. Select **Download and load** for a listed model, or **+ Add GGUF** to register a model already on your computer. You can pause and resume a download. **Uninstall model** frees the disk space used by a model in the app library. For GGUFs in other folders, **Remove from library** removes the entry and keeps the original file.
 
+Turn on **Use GPU** in the model library, then load or reload your model. The Windows and Debian installers include Vulkan support and use your installed graphics driver. The sidebar shows how many layers are on the GPU. A large model can run across the GPU and CPU if it exceeds available VRAM. Leave the toggle off to run on the CPU.
+
 Select **Attach files** to include up to eight images or documents in a message. AI Starter reads text files, source code, CSV, DOCX, and PDFs with selectable text. The first image downloads the optional Qwen3-VL reader weights, which use about 2.3 GB of disk space. Attachment processing runs on your computer.
 
 **Send** stays available during a reply. Waiting messages run in order and carry their own attachments. The activity bar shows the current task. Use **Thinking** to show or hide the model's visible approach. **Browse web** authorizes web lookups, and explicit search requests can also open public sources.
@@ -41,5 +43,6 @@ python3 -m pip install -r requirements.txt
 ```
 
 The source launcher uses a workspace `.venv` when available. Downloaded source-mode models live in `AI-Model`.
+To use the GPU from source, put a GPU-enabled `llama-server` build on your PATH.
 
 VIBE-CODED

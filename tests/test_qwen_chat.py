@@ -3,7 +3,7 @@ from pathlib import Path
 from queue import SimpleQueue
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from qwen_chat import (
     LocalModel, MARKDOWN, REPLY_TOKENS, SKILL_CHARS, chat_messages, markdown_spans,
@@ -12,6 +12,23 @@ from qwen_chat import (
 
 
 class ChatTest(unittest.TestCase):
+    def test_inference_device_selection(self):
+        for use_gpu in (False, True):
+            with self.subTest(use_gpu=use_gpu), patch("qwen_chat.subprocess.Popen") as start:
+                model = LocalModel("llama-server", use_gpu)
+                self.addCleanup(model.directory.cleanup)
+                model.start(Path("model.gguf"), projector=Path("projector.gguf"))
+                command = start.call_args.args[0]
+                self.assertEqual(command[command.index("-ngl") + 1], "auto" if use_gpu else "0")
+                if use_gpu:
+                    self.assertEqual(model.device_label(), "CPU · No layers offloaded to GPU")
+                    model.log.write_text("load_tensors: offloaded 25/49 layers to GPU\n", encoding="utf-8")
+                    self.assertEqual(model.device_label(), "GPU · 25/49 layers")
+                else:
+                    self.assertEqual(command[command.index("--device") + 1], "none")
+                    self.assertIn("--no-mmproj-offload", command)
+                    self.assertEqual(model.device_label(), "CPU")
+
     def test_streaming_never_shows_partial_tags(self):
         approach = "Use a small example."
         answer = "Here is a loop: range(3)."

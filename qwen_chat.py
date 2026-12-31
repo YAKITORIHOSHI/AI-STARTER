@@ -279,8 +279,9 @@ class UnixConnection(http.client.HTTPConnection):
 
 
 class LocalModel:
-    def __init__(self, runtime):
+    def __init__(self, runtime, use_gpu=False):
         self.runtime = runtime
+        self.use_gpu = use_gpu
         self.directory = tempfile.TemporaryDirectory(prefix="ai-starter-", dir=None if os.name == "nt" else "/tmp")
         self.socket_path = Path(self.directory.name, "model.sock")
         self.log = Path(self.directory.name, "model.log")
@@ -309,10 +310,16 @@ class LocalModel:
             "--offline", "--no-webui", "--no-context-shift", "--reasoning-format", "none",
             "--reasoning-budget", "-1",
             "--ctx-size", str(4096 if projector else CONTEXT_TOKENS), "--parallel", "1",
-            "-ngl", "auto" if projector else "0", "--threads", str(min(6, threads)),
+            "--threads", str(min(6, threads)),
         ]
+        if self.use_gpu:
+            command.extend(("-ngl", "auto", "--fit", "on", "--log-verbosity", "4"))
+        else:
+            command.extend(("-ngl", "0", "--device", "none"))
         if projector:
             command.extend(("--mmproj", str(projector), "--image-max-tokens", "1536"))
+            if not self.use_gpu:
+                command.append("--no-mmproj-offload")
         env = os.environ.copy()
         if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
             original = env.pop("LD_LIBRARY_PATH_ORIG", None)
@@ -342,6 +349,17 @@ class LocalModel:
             return False
         finally:
             connection.close()
+
+    def device_label(self):
+        if not self.use_gpu:
+            return "CPU"
+        # shortcut: llama.cpp reports layer counts in its startup log, update the pattern if that format changes.
+        with self.log.open(encoding="utf-8", errors="replace") as log:
+            for line in log:
+                match = re.search(r"offloaded (\d+)/(\d+) layers to GPU", line)
+                if match and int(match[1]):
+                    return f"GPU · {match[1]}/{match[2]} layers"
+        return "CPU · No layers offloaded to GPU"
 
     def failure(self):
         with self.log.open("rb") as log:
@@ -531,7 +549,7 @@ class LocalModel:
                 self.vision_reader = None
             if self.vision_reader is None:
                 updates.put(("browsing", "Loading image reader"))
-                reader = LocalModel(self.runtime)
+                reader = LocalModel(self.runtime, self.use_gpu)
                 try:
                     reader.start(directory / VISION_WEIGHTS, directory / VISION_PROJECTOR)
                 except OSError:
@@ -726,6 +744,8 @@ class ChatWindow:
         self.browse_web = tk.BooleanVar(root, value=False)
         self.status = tk.StringVar(root)
         self.model_name = tk.StringVar(root, "No model loaded")
+        self.use_gpu = tk.BooleanVar(root, value=False)
+        self.model_device = tk.StringVar(root)
         self.queue_status = tk.StringVar(root)
 
         root.title("AI Starter")
@@ -794,6 +814,8 @@ class ChatWindow:
         tk.Label(rail, text="Current model", bg=RAIL, fg=MUTED, font=(FONT, 10)).pack(anchor="w", padx=20)
         tk.Label(rail, textvariable=self.model_name, bg=RAIL, fg=TEXT, wraplength=182,
                  justify="left", font=(FONT, 12, "bold")).pack(anchor="w", padx=20, pady=(5, 0))
+        tk.Label(rail, textvariable=self.model_device, bg=RAIL, fg=MUTED, wraplength=182,
+                 justify="left", font=(FONT, 10)).pack(anchor="w", padx=20, pady=(4, 0))
 
         self.workspace = tk.Frame(root, bg=BG)
         self.workspace.grid(row=0, column=1, sticky="nsew")
@@ -931,6 +953,12 @@ class ChatWindow:
         heading.pack(fill="x", pady=(0, 18))
         tk.Label(heading, text="Model library", bg=BG, fg=TEXT, font=(FONT, 27, "bold")).pack(side="left")
         ttk.Button(heading, text="+ Add GGUF", command=self.add_model).pack(side="right")
+        compute = tk.Frame(self.picker, bg=BG)
+        compute.pack(fill="x", pady=(0, 10))
+        ttk.Checkbutton(compute, text="Use GPU", variable=self.use_gpu,
+                        command=self.update_model_details).pack(side="left")
+        tk.Label(compute, text="Applies when you load a model", bg=BG, fg=MUTED,
+                 font=(FONT, 10)).pack(side="left", padx=10)
         list_frame = tk.Frame(self.picker, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         list_frame.pack(fill="x")
         self.model_picker = ttk.Treeview(
@@ -1081,6 +1109,8 @@ class ChatWindow:
             return
         installed = item.path.is_file()
         action = "Load model" if installed else "Resume download" if self.partial_download(item) else "Download and load"
+        if self.ready and self.model_path == item.path and self.model.use_gpu != self.use_gpu.get():
+            action = "Reload model"
         self.pick_button.configure(text=action)
         self.pick_button.state(["!disabled"] if installed or item.url else ["disabled"])
         if installed:
@@ -1145,7 +1175,7 @@ class ChatWindow:
         item = self.selected_model()
         if item is None:
             return "break"
-        if self.ready and self.model_path == item.path:
+        if self.ready and self.model_path == item.path and self.model.use_gpu == self.use_gpu.get():
             self.open_chat()
             return "break"
         if item.path.is_file():
@@ -1199,9 +1229,10 @@ class ChatWindow:
 
     def begin_load(self, path, title):
         self.ready = False
+        self.model_device.set("")
         self.model_path = path
         self.load_started = time.monotonic()
-        self.load_activity = "Loading model into memory"
+        self.load_activity = "Loading model with GPU acceleration" if self.use_gpu.get() else "Loading model on CPU"
         self.load_cancel = threading.Event()
         self.load_title.set("Loading model")
         self.load_name.configure(text=title)
@@ -1219,7 +1250,7 @@ class ChatWindow:
             return
         if self.model is not None:
             self.model.close()
-        self.model = LocalModel(self.runtime)
+        self.model = LocalModel(self.runtime, self.use_gpu.get())
         try:
             self.model.start(self.model_path)
         except OSError as error:
@@ -1246,6 +1277,7 @@ class ChatWindow:
                 self.progress.stop()
                 self.ready = True
                 self.model_name.set(self.load_name.cget("text"))
+                self.model_device.set(self.model.device_label())
                 self.open_chat()
                 self.root.after(850, self.watch_model, self.model)
                 return
@@ -1253,6 +1285,8 @@ class ChatWindow:
         self.root.after(70, self.poll_loading, updates, cancel)
 
     def load_failed(self, message):
+        if self.model is not None and self.model.use_gpu:
+            message += "\n\nTurn off Use GPU in the model library to try again on the CPU."
         self.shutdown()
         self.show_setup(self.loader)
         self.progress.stop()
@@ -1281,6 +1315,7 @@ class ChatWindow:
 
     def shutdown(self):
         self.ready = False
+        self.model_device.set("")
         if self.load_cancel is not None:
             self.load_cancel.set()
         if self.cancel is not None:

@@ -37,12 +37,14 @@ jobs:
       - name: Build Debian package
         if: runner.os == 'Linux'
         run: |
-          gh release download b12977 --repo ggml-org/llama.cpp --pattern 'llama-b12977-bin-ubuntu-x64.tar.gz' --dir "$RUNNER_TEMP"
+          gh release download b12977 --repo ggml-org/llama.cpp --pattern 'llama-b12977-bin-ubuntu-vulkan-x64.tar.gz' --dir "$RUNNER_TEMP"
           gh release download v0.4.0 --repo KnockOutEZ/wigolo --pattern 'wigolo-linux-x64' --dir "$RUNNER_TEMP"
-          python packaging/build.py --version "$VERSION" --llama "$RUNNER_TEMP/llama-b12977-bin-ubuntu-x64.tar.gz" --browsers "$PLAYWRIGHT_BROWSERS_PATH" --wigolo "$RUNNER_TEMP/wigolo-linux-x64"
+          python packaging/build.py --version "$VERSION" --llama "$RUNNER_TEMP/llama-b12977-bin-ubuntu-vulkan-x64.tar.gz" --browsers "$PLAYWRIGHT_BROWSERS_PATH" --wigolo "$RUNNER_TEMP/wigolo-linux-x64"
           dpkg-deb -I release/*.deb
           dpkg-deb -x release/*.deb "$RUNNER_TEMP/install-test"
           test -x "$RUNNER_TEMP/install-test/usr/bin/ai-starter"
+          test -s "$RUNNER_TEMP/install-test/opt/ai-starter/_internal/llama/libggml-vulkan.so"
+          VK_DRIVER_FILES=/dev/null "$RUNNER_TEMP/install-test/opt/ai-starter/_internal/llama/llama-server" --device none --list-devices
           test -s "$RUNNER_TEMP/install-test/usr/share/icons/hicolor/256x256/apps/ai-starter.png"
           grep -Fx "${VERSION#v}" "$RUNNER_TEMP/install-test/opt/ai-starter/_internal/APP_VERSION"
           grep -Fx 'Name=AI Starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
@@ -56,7 +58,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          gh release download b12977 --repo ggml-org/llama.cpp --pattern llama-b12977-bin-win-cpu-x64.zip --dir $env:RUNNER_TEMP
+          gh release download b12977 --repo ggml-org/llama.cpp --pattern llama-b12977-bin-win-vulkan-x64.zip --dir $env:RUNNER_TEMP
           gh release download v0.4.0 --repo KnockOutEZ/wigolo --pattern wigolo-win-x64.exe --dir $env:RUNNER_TEMP
           $inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $inno)) {
@@ -67,7 +69,7 @@ jobs:
             $inno = (Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" | Select-Object -First 1).FullName
           }
           if (!$inno -or !(Test-Path $inno)) { throw "ISCC.exe was not found." }
-          python packaging/build.py --version $env:VERSION --llama "$env:RUNNER_TEMP/llama-b12977-bin-win-cpu-x64.zip" --browsers $env:PLAYWRIGHT_BROWSERS_PATH --wigolo "$env:RUNNER_TEMP/wigolo-win-x64.exe" --inno $inno
+          python packaging/build.py --version $env:VERSION --llama "$env:RUNNER_TEMP/llama-b12977-bin-win-vulkan-x64.zip" --browsers $env:PLAYWRIGHT_BROWSERS_PATH --wigolo "$env:RUNNER_TEMP/wigolo-win-x64.exe" --inno $inno
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installer = (Get-ChildItem release\*.exe).FullName
           $target = Join-Path $env:RUNNER_TEMP "installed-ai-starter"
@@ -79,6 +81,9 @@ jobs:
           if (!$result.WaitForExit(90000)) { throw "Installer timed out." }
           if ($result.ExitCode -ne 0) { throw "Installer exited with $($result.ExitCode)" }
           $executable = Join-Path $target 'AI-Starter.exe'
+          if (!(Test-Path (Join-Path $target '_internal\llama\ggml-vulkan.dll'))) { throw "The Vulkan backend is missing." }
+          & (Join-Path $target '_internal\llama\llama-server.exe') --device none --list-devices
+          if ($LASTEXITCODE -ne 0) { throw "The engine could not start in CPU mode." }
           $shortcut = Join-Path $programs 'AI Starter.lnk'
           if (Test-Path $legacy) { throw "The old Start shortcut was left behind." }
           if (!(Test-Path $shortcut)) { throw "The Start shortcut is missing." }
@@ -124,5 +129,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
-            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package. AI Starter checks GitHub for packaged updates and lets you install them from the app. Download a GGUF model from the model library to start chatting." \
+            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package. Enable Use GPU in the model library for Vulkan acceleration, or leave it off to run on the CPU. AI Starter checks GitHub for packaged updates and lets you install them from the app." \
             installers/*.exe installers/*.deb
