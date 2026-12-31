@@ -29,12 +29,12 @@ def app_bundle(stage, archive, browsers, search):
     options = [
         "--noconfirm", "--onedir", "--windowed", "--noupx", "--name", "AI-Starter",
         "--distpath", str(dist), "--workpath", str(stage / "work"), "--specpath", str(stage),
-        "--add-data", "AI-LINKS:.", "--add-data", "assets:assets",
+        "--add-data", f"{ROOT / 'AI-LINKS'}:.", "--add-data", f"{ROOT / 'assets'}:assets",
         "--collect-all", "playwright",
     ]
     if WINDOWS:
-        options.extend(("--icon", "assets/ai-starter.ico"))
-    run(sys.executable, "-m", "PyInstaller", *options, "qwen_chat.py")
+        options.extend(("--icon", str(ROOT / "assets/ai-starter.ico")))
+    run(sys.executable, "-m", "PyInstaller", *options, str(ROOT / "qwen_chat.py"))
     bundle = dist / "AI-Starter"
     internal = bundle / "_internal"
     unpacked = stage / "llama-release"

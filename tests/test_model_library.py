@@ -20,5 +20,5 @@ class ModelLibraryTest(unittest.TestCase):
             remember_model(local, registry)
             remember_model(local, registry)
             models = read_models(directory, manifest, registry)
-            self.assertEqual([item.path for item in models], [linked.path, local])
+            self.assertEqual([item.path for item in models], [linked.path, local.resolve()])
             self.assertEqual(models[0].url, "https://example.org/files/qwen-7b.gguf")
