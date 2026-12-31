@@ -1,0 +1,7 @@
+/AI-Model/
+/.venv/
+/build/
+/dist/
+/release/
+__pycache__/
+*.py[cod]

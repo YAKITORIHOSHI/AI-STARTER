@@ -1,0 +1,104 @@
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            artifact: linux-amd64
+          - os: windows-2022
+            artifact: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ai-starter-browsers
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install build dependencies
+        run: |
+          python -m pip install -r requirements.txt "pyinstaller>=6.18,<7"
+          python -m playwright install --only-shell chromium
+          python -m unittest discover -s tests -v
+      - name: Build Debian package
+        if: runner.os == 'Linux'
+        run: |
+          gh release download b12977 --repo ggml-org/llama.cpp --pattern 'llama-b12977-bin-ubuntu-x64.tar.gz' --dir "$RUNNER_TEMP"
+          gh release download v0.4.0 --repo KnockOutEZ/wigolo --pattern 'wigolo-linux-x64' --dir "$RUNNER_TEMP"
+          python packaging/build.py --version "$VERSION" --llama "$RUNNER_TEMP/llama-b12977-bin-ubuntu-x64.tar.gz" --browsers "$PLAYWRIGHT_BROWSERS_PATH" --wigolo "$RUNNER_TEMP/wigolo-linux-x64"
+          dpkg-deb -I release/*.deb
+          dpkg-deb -x release/*.deb "$RUNNER_TEMP/install-test"
+          command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb xauth)
+          code=0
+          xvfb-run -a timeout 8 "$RUNNER_TEMP/install-test/opt/ai-starter/AI-Starter" || code=$?
+          test "$code" -eq 124
+      - name: Build and launch Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          gh release download b12977 --repo ggml-org/llama.cpp --pattern llama-b12977-bin-win-cpu-x64.zip --dir $env:RUNNER_TEMP
+          gh release download v0.4.0 --repo KnockOutEZ/wigolo --pattern wigolo-win-x64.exe --dir $env:RUNNER_TEMP
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $inno)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python packaging/build.py --version $env:VERSION --llama "$env:RUNNER_TEMP/llama-b12977-bin-win-cpu-x64.zip" --browsers $env:PLAYWRIGHT_BROWSERS_PATH --wigolo "$env:RUNNER_TEMP/wigolo-win-x64.exe" --inno $inno
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = (Get-ChildItem release\*.exe).FullName
+          $target = Join-Path $env:RUNNER_TEMP "installed-ai-starter"
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $target))
+          $result = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Installer exited with $($result.ExitCode)" }
+          $app = Start-Process (Join-Path $target 'AI-Starter.exe') -PassThru
+          try {
+            $window = $false
+            for ($i = 0; $i -lt 24; $i++) {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "App exited with $($app.ExitCode)" }
+              if ($app.MainWindowTitle -eq 'AI Starter') { $window = $true; break }
+            }
+            if (!$window) { throw "The AI Starter window did not open." }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-starter-${{ matrix.artifact }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ai-starter-*
+          path: installers
+          merge-multiple: true
+      - name: Publish desktop installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "AI Starter $GITHUB_REF_NAME" \
+            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package, then open AI Starter from your applications. Use Model library to download a listed model or add your own GGUF. The first image attachment downloads the optional local vision weights." \
+            installers/*.exe installers/*.deb
