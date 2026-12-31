@@ -51,6 +51,7 @@ jobs:
           grep -Fx 'Icon=ai-starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           grep -Fx 'StartupWMClass=Aistarter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb xauth)
+          xvfb-run -a python -m unittest discover -s tests -v
           code=0
           xvfb-run -a timeout 8 "$RUNNER_TEMP/install-test/opt/ai-starter/AI-Starter" || code=$?
           test "$code" -eq 124
@@ -129,5 +130,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
-            --notes "Install the Windows x64 setup executable or the Linux amd64 Debian package. Enable Use GPU in the model library for Vulkan acceleration, or leave it off to run on the CPU. AI Starter checks GitHub for packaged updates and lets you install them from the app." \
+            --notes "This release brings a redesigned conversation view, model library, controls, and loading and update screens. The README shows both the chat and model library. Use the Windows x64 setup executable or the Linux amd64 Debian package." \
             installers/*.exe installers/*.deb

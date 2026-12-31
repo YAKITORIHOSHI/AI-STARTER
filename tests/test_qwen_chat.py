@@ -3,15 +3,44 @@ from pathlib import Path
 from queue import SimpleQueue
 from tempfile import TemporaryDirectory
 from threading import Event
+import tkinter as tk
 from unittest.mock import Mock, patch
 
 from qwen_chat import (
-    LocalModel, MARKDOWN, REPLY_TOKENS, SKILL_CHARS, chat_messages, markdown_spans,
+    ChatWindow, LocalModel, MARKDOWN, REPLY_TOKENS, SKILL_CHARS, chat_messages, markdown_spans,
     mcu_skills, reference_excerpt, reply_parts, thinking_options,
 )
 
 
 class ChatTest(unittest.TestCase):
+    def test_composer_controls_fit_at_minimum_width(self):
+        try:
+            root = tk.Tk(className="AIStarter")
+        except tk.TclError:
+            self.skipTest("A desktop display is required.")
+        self.addCleanup(root.destroy)
+        with (
+            TemporaryDirectory() as folder,
+            patch("qwen_chat.MODEL_DIR", Path(folder)),
+            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
+            patch("qwen_chat.APP_VERSION", ""),
+        ):
+            app = ChatWindow(root, "llama-server")
+            root.geometry("880x600")
+            app.open_chat()
+            app.stop_button.state(["!disabled"])
+            app.stop_button.pack(side="left", padx=(0, 7))
+            root.update()
+
+            self.assertTrue(app.web_toggle.winfo_ismapped())
+            self.assertEqual(app.web_toggle.winfo_width(), app.web_toggle.winfo_reqwidth())
+            self.assertTrue(app.stop_button.winfo_ismapped())
+            self.assertTrue(app.action.winfo_ismapped())
+            self.assertTrue(app.entry_hint.winfo_ismapped())
+            app.entry.insert("1.0", "A new message")
+            root.update()
+            self.assertFalse(app.entry_hint.winfo_ismapped())
+
     def test_inference_device_selection(self):
         for use_gpu in (False, True):
             with self.subTest(use_gpu=use_gpu), patch("qwen_chat.subprocess.Popen") as start:

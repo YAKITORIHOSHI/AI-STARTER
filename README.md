@@ -2,7 +2,7 @@
 
 AI Starter is a desktop chat app for local GGUF models. It supports Markdown replies, queued messages, file attachments, web research with sources, automatic MCU Flasher skill selection, and context compaction.
 
-![AI Starter's model library showing the Qwen Coder downloads, Use GPU toggle, and app update control](assets/app-preview.png)
+![AI Starter's conversation view showing a local Qwen reply with a Markdown code block, message composer, and chat controls](assets/chat-preview.png)
 
 ## Install
 
@@ -22,6 +22,8 @@ Both packages include the app, a local inference engine, and the browsing tools.
 Installed copies check for new GitHub releases and download the matching installer. Select **Install and restart** when an update is ready. Save anything you want to keep from the current chat before restarting.
 
 ## Use the model library
+
+![AI Starter's model library showing the available Qwen Coder downloads, Use GPU toggle, and app update control](assets/app-preview.png)
 
 The library lists the Qwen Coder downloads in [AI-LINKS](AI-LINKS) and shows which files are on disk. Select **Download and load** for a listed model, or **+ Add GGUF** to register a model already on your computer. You can pause and resume a download. **Uninstall model** frees the disk space used by a model in the app library. For GGUFs in other folders, **Remove from library** removes the entry and keeps the original file.
 

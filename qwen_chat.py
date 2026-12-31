@@ -20,7 +20,7 @@ import textwrap
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, font as tkfont, messagebox, ttk
+from tkinter import filedialog, font as tkfont, ttk
 from urllib.parse import urlsplit
 
 from app_updates import UpdatePanel
@@ -29,6 +29,8 @@ from chat_routing import (
     Research, candidate_skills, choose_route, clean_query, requests_web, skill_descriptions, topic_words,
 )
 from model_library import MODEL_SIZES, download_model, library_owns, read_models, remember_model, uninstall_model
+from starter_ui import ACCENT, BG, BORDER, ERROR, FIELD, FOCUS, FONT, MONO, MUTED, PANEL, RAIL, SELECTED, TEXT
+from starter_ui import StarterTheme, show_dialog
 from vision import VISION_PROJECTOR, VISION_SOURCE, VISION_WEIGHTS, vision_messages
 from web_browser import WEB_AVAILABLE, browse, message_urls
 
@@ -87,12 +89,6 @@ APPROACH = (
     " Start your reply with a brief, user-facing description of your approach "
     "in <plan> and </plan> tags. Keep it to one sentence, then give the answer outside the tags."
 )
-BG, RAIL, PANEL, BORDER = "#131b2b", "#192439", "#202d43", "#354660"
-TEXT, MUTED, ACCENT, FOCUS = "#eaf0fa", "#a7b6cf", "#ffc679", "#8ee0ed"
-FONT = "Segoe UI" if os.name == "nt" else "Ubuntu Sans"
-MONO = "Consolas" if os.name == "nt" else "Ubuntu Sans Mono"
-
-
 @dataclass(frozen=True)
 class ChatRequest:
     question: str
@@ -749,104 +745,108 @@ class ChatWindow:
         self.queue_status = tk.StringVar(root)
 
         root.title("AI Starter")
-        root.geometry("1180x790")
-        root.minsize(825, 570)
+        root.geometry("1200x790")
+        root.minsize(880, 600)
         root.configure(bg=BG)
         root.columnconfigure(1, weight=1)
         root.rowconfigure(0, weight=1)
         root.bind("<Control-n>", self.new_chat)
 
-        style = ttk.Style(root)
-        style.theme_use("clam")
-        style.configure("TButton", font=(FONT, 11, "bold"), padding=(14, 9),
-                        background=PANEL, foreground=TEXT, bordercolor=BORDER,
-                        darkcolor=PANEL, lightcolor=PANEL, focuscolor=FOCUS)
-        style.map("TButton", background=[("active", BORDER)], foreground=[("disabled", MUTED)])
-        style.configure("Send.TButton", background=ACCENT, foreground=BG,
-                        lightcolor=ACCENT, darkcolor=ACCENT, bordercolor=ACCENT)
-        style.map("Send.TButton", background=[("disabled", PANEL), ("active", "#ffdcad")],
-                  foreground=[("disabled", MUTED)], bordercolor=[("disabled", BORDER)])
-        style.configure("TCheckbutton", background=BG, foreground=MUTED, font=(FONT, 10))
-        style.map("TCheckbutton", background=[("active", BG)], foreground=[("active", TEXT)])
-        style.configure("TCombobox", foreground=TEXT, fieldbackground=PANEL, background=PANEL,
-                        bordercolor=BORDER, arrowcolor=TEXT, padding=4)
-        style.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", TEXT)])
-        style.configure("TMenubutton", background=PANEL, foreground=TEXT, arrowcolor=TEXT, padding=(8, 4))
-        style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
-                        font=(FONT, 11), rowheight=47, bordercolor=BORDER, borderwidth=0,
-                        lightcolor=PANEL, darkcolor=PANEL, relief="flat")
-        style.layout("Treeview.Heading", [
-            ("Treeheading.cell", {"sticky": "nswe"}),
-            ("Treeheading.padding", {"sticky": "nswe", "children": [
-                ("Treeheading.text", {"sticky": "we"}),
-            ]}),
-        ])
-        style.configure("Treeview.Heading", font=(FONT, 10, "bold"), background=BG, foreground=MUTED,
-                        padding=(9, 8))
-        style.map("Treeview", background=[("selected", "#344c66")], foreground=[("selected", TEXT)])
-        style.configure("Vertical.TScrollbar", background=BORDER, troughcolor=PANEL,
-                        bordercolor=PANEL, arrowcolor=MUTED)
-        style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=BORDER,
-                        bordercolor=BORDER, lightcolor=ACCENT, darkcolor=ACCENT, thickness=5)
-
-        rail = tk.Frame(root, bg=RAIL, width=224)
-        rail.grid(row=0, column=0, sticky="ns")
-        rail.pack_propagate(False)
-        brand = tk.Frame(rail, bg=RAIL)
-        brand.pack(fill="x", padx=19, pady=(25, 24))
-        icon_file = RESOURCE_DIR / "assets" / "ai-starter.png"
-        if icon_file.is_file():
-            icon = tk.PhotoImage(file=icon_file)
-            self.icon = icon.subsample(max(1, icon.width() // 38))
-            root.iconphoto(True, icon, self.icon)
-            tk.Label(brand, image=self.icon, bg=RAIL).pack(side="left", padx=(0, 8))
-        brand_text = tk.Frame(brand, bg=RAIL)
-        brand_text.pack(side="left")
-        tk.Label(brand_text, text="AI Starter", bg=RAIL, fg=TEXT,
-                 font=(FONT, 19, "bold")).pack(anchor="w")
-        tk.Label(brand_text, text="BETA", bg="#3c332a", fg=ACCENT, padx=5, pady=1,
-                 font=(FONT, 8, "bold")).pack(anchor="w", pady=(2, 0))
-        self.new_button = ttk.Button(rail, text="New chat", command=self.new_chat, style="Send.TButton")
-        self.new_button.pack(fill="x", padx=19, pady=(0, 8))
-        self.models_button = ttk.Button(rail, text="Model library", command=self.select_model)
-        self.models_button.pack(fill="x", padx=19)
-        tk.Frame(rail, bg=BORDER, height=1).pack(fill="x", padx=19, pady=(25, 18))
-        tk.Label(rail, text="Current model", bg=RAIL, fg=MUTED, font=(FONT, 10)).pack(anchor="w", padx=20)
-        tk.Label(rail, textvariable=self.model_name, bg=RAIL, fg=TEXT, wraplength=182,
-                 justify="left", font=(FONT, 12, "bold")).pack(anchor="w", padx=20, pady=(5, 0))
-        tk.Label(rail, textvariable=self.model_device, bg=RAIL, fg=MUTED, wraplength=182,
-                 justify="left", font=(FONT, 10)).pack(anchor="w", padx=20, pady=(4, 0))
-
+        self.theme = StarterTheme(root)
+        rail = self.build_navigation()
         self.workspace = tk.Frame(root, bg=BG)
         self.workspace.grid(row=0, column=1, sticky="nsew")
         self.workspace.columnconfigure(0, weight=1)
         self.workspace.rowconfigure(1, weight=1)
-        header = tk.Frame(self.workspace, bg=BG)
-        header.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 14))
-        tk.Label(header, text="Conversation", bg=BG, fg=TEXT, font=(FONT, 22, "bold")).pack(side="left")
-        self.activity_bar = ttk.Progressbar(header, length=76, mode="indeterminate")
-        tk.Label(header, textvariable=self.status, bg=BG, fg=FOCUS, font=(FONT, 10)).pack(side="right", padx=10)
+        self.build_chat()
+        self.new_chat()
+        self.build_setup()
+        self.select_model()
+        self.updater = UpdatePanel(root, rail, APP_VERSION, self.can_restart) if APP_VERSION else None
 
-        conversation = tk.Frame(self.workspace, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
-        conversation.grid(row=1, column=0, sticky="nsew", padx=28)
-        scrollbar = ttk.Scrollbar(conversation)
-        scrollbar.pack(side="right", fill="y", pady=8)
+    def build_navigation(self):
+        rail = tk.Frame(self.root, bg=RAIL, width=218)
+        rail.grid(row=0, column=0, sticky="ns")
+        rail.pack_propagate(False)
+        tk.Frame(rail, bg=BORDER, width=1).place(relx=1, x=-1, relheight=1)
+        brand = tk.Frame(rail, bg=RAIL)
+        brand.pack(fill="x", padx=18, pady=(25, 26))
+        icon_file = RESOURCE_DIR / "assets" / "ai-starter.png"
+        if icon_file.is_file():
+            icon = tk.PhotoImage(file=icon_file)
+            self.icon = icon.subsample(max(1, icon.width() // 40))
+            self.root.iconphoto(True, icon, self.icon)
+            tk.Label(brand, image=self.icon, bg=RAIL, borderwidth=0).pack(side="left", padx=(0, 9))
+        brand_text = tk.Frame(brand, bg=RAIL)
+        brand_text.pack(side="left")
+        tk.Label(brand_text, text="AI Starter", bg=RAIL, fg=TEXT,
+                 font=(FONT, 18, "bold")).pack(anchor="w")
+        badge = ttk.Frame(brand_text, style="Badge.TFrame", padding=(6, 1))
+        badge.pack(anchor="w", pady=(2, 0))
+        tk.Label(badge, text="BETA", bg="#233552", fg=ACCENT, font=(FONT, 8, "bold")).pack()
+        self.new_button = ttk.Button(rail, text="+  New chat", command=self.new_chat, style="Nav.TButton")
+        self.new_button.pack(fill="x", padx=14, pady=(0, 3))
+        self.models_button = ttk.Button(rail, text="Model library", command=self.select_model, style="Nav.TButton")
+        self.models_button.pack(fill="x", padx=14)
+        current = ttk.Frame(rail, style="Rail.Card.TFrame", padding=(13, 12))
+        current.pack(fill="x", padx=14, pady=(25, 0))
+        tk.Label(current, text="Current model", bg=PANEL, fg=MUTED, font=(FONT, 9)).pack(anchor="w")
+        tk.Label(current, textvariable=self.model_name, bg=PANEL, fg=TEXT, wraplength=152,
+                 justify="left", font=(FONT, 11, "bold")).pack(anchor="w", pady=(4, 0))
+        device = tk.Label(current, textvariable=self.model_device, bg=PANEL, fg=ACCENT, wraplength=152,
+                          justify="left", font=(FONT, 9))
+
+        def show_device(*_):
+            if self.model_device.get():
+                device.pack(anchor="w", pady=(4, 0))
+            else:
+                device.pack_forget()
+
+        trace = self.model_device.trace_add("write", show_device)
+        device.bind("<Destroy>", lambda _: self.model_device.trace_remove("write", trace))
+        return rail
+
+    def build_chat(self):
+        header = tk.Frame(self.workspace, bg=BG)
+        header.grid(row=0, column=0, sticky="ew", padx=31, pady=(23, 18))
+        tk.Label(header, text="Conversation", bg=BG, fg=TEXT, font=(FONT, 27, "bold")).pack(side="left")
+        activity = tk.Frame(header, bg=BG)
+        activity.pack(side="right")
+        self.activity_bar = ttk.Progressbar(activity, length=62, mode="indeterminate",
+                                            style="Header.Horizontal.TProgressbar")
+        tk.Label(activity, textvariable=self.status, bg=BG, fg=MUTED, font=(FONT, 10)).pack(side="right")
+
+        conversation = ttk.Frame(self.workspace, style="Card.TFrame", padding=(15, 12, 12, 12))
+        conversation.grid(row=1, column=0, sticky="nsew", padx=31)
+        conversation.rowconfigure(0, weight=1)
+        conversation.columnconfigure(0, weight=1)
+        scrollbar = ttk.Scrollbar(conversation, orient="vertical")
+        scrollbar.grid(row=0, column=1, sticky="ns", pady=3)
+
+        def scroll(first, last):
+            scrollbar.set(first, last)
+            if float(first) == 0 and float(last) == 1:
+                scrollbar.grid_remove()
+            else:
+                scrollbar.grid()
+
         self.transcript = tk.Text(
-            conversation, wrap="word", bg=PANEL, fg=TEXT, font=(FONT, 12), padx=23, pady=18,
+            conversation, wrap="word", bg=PANEL, fg=TEXT, font=(FONT, 12), padx=15, pady=14,
             borderwidth=0, highlightthickness=0, state="disabled", takefocus=True,
-            yscrollcommand=scrollbar.set, selectbackground="#345b73", selectforeground=TEXT,
-            spacing2=2,
+            yscrollcommand=scroll, selectbackground=SELECTED, selectforeground=TEXT, spacing2=3,
         )
-        self.transcript.pack(side="left", fill="both", expand=True)
+        self.transcript.grid(row=0, column=0, sticky="nsew")
+        conversation.bind("<Configure>", lambda event: self.transcript.configure(padx=max(15, (event.width - 830) // 2)))
         scrollbar.configure(command=self.transcript.yview)
-        self.transcript.tag_configure("heading", foreground=ACCENT, font=(FONT, 11, "bold"), spacing1=7)
-        self.transcript.tag_configure("user_heading", foreground=FOCUS, font=(FONT, 11, "bold"), spacing1=7)
-        self.transcript.tag_configure("approach_heading", foreground=FOCUS, font=(FONT, 10, "bold"),
-                                      lmargin1=16, spacing1=9)
-        self.transcript.tag_configure("approach", foreground=MUTED, lmargin1=16, lmargin2=16)
+        self.transcript.tag_configure("heading", foreground=ACCENT, font=(FONT, 11, "bold"), spacing1=9, spacing3=4)
+        self.transcript.tag_configure("user_heading", foreground=TEXT, font=(FONT, 11, "bold"), spacing1=9, spacing3=4)
+        self.transcript.tag_configure("welcome", foreground=TEXT, font=(FONT, 21, "bold"), spacing1=14, spacing3=7)
+        self.transcript.tag_configure("approach_heading", foreground=ACCENT, font=(FONT, 10, "bold"),
+                                      lmargin1=13, spacing1=7, spacing3=3)
+        self.transcript.tag_configure("approach", foreground=MUTED, lmargin1=13, lmargin2=13, rmargin=13)
         self.show_approach.trace_add("write", self.toggle_thinking)
         self.transcript.tag_configure("notice", foreground=MUTED)
-        self.transcript.tag_configure("error", foreground="#ffc6b0")
+        self.transcript.tag_configure("error", foreground=ERROR)
         self.transcript.tag_configure("md_title", foreground=TEXT, font=(FONT, 18, "bold"))
         self.transcript.tag_configure("md_heading", foreground=TEXT, font=(FONT, 14, "bold"))
         self.transcript.tag_configure("md_strong", font=(FONT, 12, "bold"))
@@ -855,91 +855,115 @@ class ChatWindow:
         self.transcript.tag_configure("md_link", foreground=ACCENT, underline=True)
         self.transcript.tag_configure("md_blockquote", foreground=MUTED, lmargin1=18, lmargin2=18)
         mono = (MONO, 12)
-        self.transcript.tag_configure("md_inline_code", font=mono, background=BG, foreground=ACCENT)
-        self.transcript.tag_configure("md_code", font=mono, background=BG,
-                                      lmargin1=12, lmargin2=12, spacing2=1)
+        self.transcript.tag_configure("md_inline_code", font=mono, background=FIELD, foreground=ACCENT)
+        self.transcript.tag_configure("md_code", font=mono, background=FIELD, foreground="#d7e5ff",
+                                      lmargin1=13, lmargin2=13, rmargin=10, spacing2=2)
         self.transcript.tag_configure("md_table", font=mono, lmargin1=12, lmargin2=12)
         self.transcript.tag_raise("sel")
 
-        composer = tk.Frame(self.workspace, bg=BG)
-        composer.grid(row=2, column=0, sticky="ew", padx=28, pady=(14, 17))
+        self.build_composer()
+
+    def build_composer(self):
+        composer = ttk.Frame(self.workspace, style="Composer.TFrame", padding=(13, 10))
+        composer.grid(row=2, column=0, sticky="ew", padx=31, pady=(12, 0))
         composer.columnconfigure(0, weight=1)
-        skill_row = tk.Frame(composer, bg=BG)
-        skill_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-        self.attach_button = ttk.Button(skill_row, text="Attach files", command=self.attach_files)
-        self.attach_button.pack(side="left", padx=(0, 14))
-        tk.Label(skill_row, text="Skill", bg=BG, fg=MUTED, font=(FONT, 10)).pack(side="left")
+        skill_row = tk.Frame(composer, bg=PANEL)
+        skill_row.grid(row=2, column=0, sticky="w")
+        self.attach_button = ttk.Button(skill_row, text="Attach files", command=self.attach_files, style="Quiet.TButton")
+        self.attach_button.pack(side="left", padx=(0, 7))
         self.skill_picker = ttk.Combobox(
             skill_row, values=(AUTO_SKILL, "No skill", *self.skills), state="readonly" if self.skills else "disabled",
-            width=20, height=14, font=(FONT, 10),
+            width=15, height=14, font=(FONT, 10),
         )
         self.skill_picker.set(AUTO_SKILL if self.skills else "Skills unavailable")
-        self.skill_picker.pack(side="left", padx=(9, 0))
+        self.skill_picker.pack(side="left")
         self.web_toggle = ttk.Checkbutton(
-            skill_row, text="Browse web" if WEB_AVAILABLE else "Browse web (Playwright required)",
-            variable=self.browse_web,
+            skill_row, text="Browse web", variable=self.browse_web, style="Panel.TCheckbutton",
         )
-        self.web_toggle.pack(side="left", padx=(15, 0))
+        self.web_toggle.pack(side="left", padx=(9, 0))
         if not WEB_AVAILABLE:
+            self.web_toggle.configure(text="Web unavailable")
             self.web_toggle.state(["disabled"])
-        self.attachment_row = tk.Frame(composer, bg=BG)
-        self.attachment_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 7))
+        self.attachment_row = ttk.Frame(composer, style="Inset.TFrame", padding=(9, 5))
+        self.attachment_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         self.attachment_list = tk.Listbox(
-            self.attachment_row, selectmode="extended", exportselection=False, bg=PANEL, fg=TEXT,
-            selectbackground=BORDER, font=(FONT, 10), highlightthickness=1,
-            highlightbackground=BORDER, highlightcolor=FOCUS, activestyle="dotbox",
+            self.attachment_row, selectmode="extended", exportselection=False, bg=FIELD, fg=TEXT,
+            selectbackground=SELECTED, font=(FONT, 10), borderwidth=0, highlightthickness=1,
+            highlightbackground=FIELD, highlightcolor=FOCUS, activestyle="dotbox",
         )
         self.attachment_list.pack(side="left", fill="x", expand=True)
         attachment_scroll = ttk.Scrollbar(self.attachment_row, orient="vertical", command=self.attachment_list.yview)
         self.attachment_list.configure(yscrollcommand=attachment_scroll.set)
         attachment_scroll.pack(side="left", fill="y")
-        self.remove_files_button = ttk.Button(self.attachment_row, text="Remove selected", command=self.remove_attachments)
+        self.remove_files_button = ttk.Button(self.attachment_row, text="Remove selected",
+                                              command=self.remove_attachments, style="Quiet.TButton")
         self.remove_files_button.pack(side="right", padx=(8, 0))
         self.attachment_row.grid_remove()
         self.entry = tk.Text(
-            composer, height=4, wrap="word", undo=True, bg=PANEL, fg=TEXT,
-            insertbackground=TEXT, selectbackground="#345b73", font=(FONT, 12),
-            padx=11, pady=8, borderwidth=0, highlightthickness=1,
-            highlightbackground=BORDER, highlightcolor=FOCUS,
+            composer, height=3, wrap="word", undo=True, bg=PANEL, fg=TEXT, insertbackground=TEXT,
+            selectbackground=SELECTED, font=(FONT, 12), padx=8, pady=6, borderwidth=0, highlightthickness=0,
         )
-        self.entry.grid(row=2, column=0, columnspan=2, sticky="ew")
+        self.entry.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        self.entry_hint = tk.Label(self.entry, text="Write a message", bg=PANEL, fg=MUTED, font=(FONT, 12))
+        self.entry_hint.bind("<Button-1>", lambda _: self.entry.focus_set())
+        self.entry.bind("<<Modified>>", self.update_entry_hint)
+        self.entry.bind("<FocusIn>", lambda _: composer.state(["focus"]))
+        self.entry.bind("<FocusOut>", lambda _: composer.state(["!focus"]))
         self.entry.bind("<Return>", self.send)
         self.entry.bind("<KP_Enter>", self.send)
         self.entry.bind("<Shift-Return>", self.newline)
-        options = tk.Frame(composer, bg=BG)
-        options.grid(row=3, column=0, sticky="w", pady=(9, 0))
+        footer = tk.Frame(self.workspace, bg=BG)
+        footer.grid(row=3, column=0, sticky="ew", padx=31, pady=(7, 14))
+        options = tk.Frame(footer, bg=BG)
+        options.pack(side="left")
         thinking = ttk.Menubutton(options, text="Thinking")
-        choices = tk.Menu(thinking, tearoff=False)
+        choices = tk.Menu(thinking, tearoff=False, bg=FIELD, fg=TEXT, activebackground=SELECTED,
+                          activeforeground=TEXT, selectcolor=FOCUS, font=(FONT, 10), borderwidth=0)
         choices.add_radiobutton(label="Show thinking", variable=self.show_approach, value=True)
         choices.add_radiobutton(label="Hide thinking", variable=self.show_approach, value=False)
         thinking.configure(menu=choices)
         thinking.pack(side="left")
         markdown_toggle = ttk.Checkbutton(
-            options, text="Render Markdown", variable=self.format_markdown, command=self.render_replies
+            options, text="Markdown", variable=self.format_markdown, command=self.render_replies
         )
-        markdown_toggle.pack(side="left", padx=(16, 0))
+        markdown_toggle.pack(side="left", padx=(9, 0))
         if MARKDOWN is None:
-            markdown_toggle.configure(text="Markdown needs markdown-it-py")
+            markdown_toggle.configure(text="Markdown unavailable")
             markdown_toggle.state(["disabled"])
-        actions = tk.Frame(composer, bg=BG)
-        actions.grid(row=3, column=1, sticky="e", pady=(9, 0))
-        self.stop_button = ttk.Button(actions, text="Stop", command=self.stop_reply)
+        self.send_actions = tk.Frame(composer, bg=PANEL)
+        self.send_actions.grid(row=2, column=1, sticky="e")
+        self.stop_button = ttk.Button(self.send_actions, text="Stop", command=self.stop_reply, style="Danger.TButton")
         self.stop_button.state(["disabled"])
-        self.stop_button.pack(side="left", padx=(0, 8))
-        self.action = ttk.Button(actions, text="Send", command=self.send, style="Send.TButton")
+        self.action = ttk.Button(self.send_actions, text="Send", command=self.send, style="Send.TButton", width=8)
         self.action.pack(side="right")
-        self.queue_row = tk.Frame(composer, bg=BG)
+
+        def fit_tools(_event):
+            required = skill_row.winfo_reqwidth() + self.send_actions.winfo_reqwidth() + 36
+            stack = composer.winfo_width() < required
+            row = 3 if stack else 2
+            if int(self.send_actions.grid_info()["row"]) != row:
+                self.send_actions.grid_configure(row=row)
+                skill_row.grid_configure(columnspan=2 if stack else 1)
+
+        composer.bind("<Configure>", fit_tools)
+        self.send_actions.bind("<Configure>", fit_tools)
+        self.queue_row = tk.Frame(composer, bg=PANEL)
         self.queue_row.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(9, 0))
-        tk.Label(self.queue_row, textvariable=self.queue_status, bg=BG, fg=MUTED,
+        tk.Label(self.queue_row, textvariable=self.queue_status, bg=PANEL, fg=ACCENT,
                  font=(FONT, 10)).pack(side="left")
-        ttk.Button(self.queue_row, text="Clear queue", command=self.clear_queue).pack(side="right")
+        ttk.Button(self.queue_row, text="Clear queue", command=self.clear_queue, style="Quiet.TButton").pack(side="right")
         self.queue_row.grid_remove()
-        tk.Label(composer, text="Enter to send  ·  Shift+Enter for a new line",
-                 bg=BG, fg=MUTED, font=(FONT, 10)).grid(row=5, column=1, sticky="e", pady=(5, 0))
-        self.new_chat()
-        self.build_setup()
-        self.select_model()
-        self.updater = UpdatePanel(root, rail, APP_VERSION, self.can_restart, MUTED, (FONT, 10)) if APP_VERSION else None
+        tk.Label(footer, text="Enter to send     Shift+Enter for a new line",
+                 bg=BG, fg=MUTED, font=(FONT, 9)).pack(side="right")
+        self.update_entry_hint()
+
+    def update_entry_hint(self, _event=None):
+        if self.entry.get("1.0", "end-1c"):
+            self.entry_hint.place_forget()
+        else:
+            self.entry_hint.place(x=8, y=5)
+        if self.entry.edit_modified():
+            self.entry.edit_modified(False)
 
     def can_restart(self):
         return self.cancel is None and self.download_cancel is None and (
@@ -949,17 +973,17 @@ class ChatWindow:
     def build_setup(self):
         self.setup = tk.Frame(self.workspace, bg=BG)
         self.picker = tk.Frame(self.setup, bg=BG)
-        heading = tk.Frame(self.picker, bg=BG)
-        heading.pack(fill="x", pady=(0, 18))
-        tk.Label(heading, text="Model library", bg=BG, fg=TEXT, font=(FONT, 27, "bold")).pack(side="left")
-        ttk.Button(heading, text="+ Add GGUF", command=self.add_model).pack(side="right")
-        compute = tk.Frame(self.picker, bg=BG)
-        compute.pack(fill="x", pady=(0, 10))
-        ttk.Checkbutton(compute, text="Use GPU", variable=self.use_gpu,
-                        command=self.update_model_details).pack(side="left")
-        tk.Label(compute, text="Applies when you load a model", bg=BG, fg=MUTED,
-                 font=(FONT, 10)).pack(side="left", padx=10)
-        list_frame = tk.Frame(self.picker, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        heading = ttk.Frame(self.picker, style="Card.TFrame", padding=(16, 12))
+        heading.pack(fill="x", pady=(0, 14))
+        light = tk.Label(heading, image=self.theme.model_highlight(), bg=PANEL, borderwidth=0)
+        light.place(relx=1, x=-112, rely=.5, anchor="e")
+        title = tk.Frame(heading, bg=PANEL)
+        title.pack(side="left")
+        tk.Label(title, text="Model library", bg=PANEL, fg=TEXT, font=(FONT, 29, "bold")).pack(anchor="w")
+        tk.Label(title, text="Download a model or add a GGUF from your computer.", bg=PANEL, fg=MUTED,
+                 font=(FONT, 11)).pack(anchor="w", pady=(2, 0))
+        ttk.Button(heading, text="+  Add GGUF", command=self.add_model).pack(side="right")
+        list_frame = ttk.Frame(self.picker, style="Table.TFrame", padding=(8, 8))
         list_frame.pack(fill="x")
         self.model_picker = ttk.Treeview(
             list_frame, columns=("name", "quantization", "size", "status"), show="headings",
@@ -979,28 +1003,45 @@ class ChatWindow:
         }
         for column, width in widths.items():
             self.model_picker.column(column, minwidth=width, width=width, anchor="center", stretch=False)
-        self.model_picker.tag_configure("alternate", background="#26354b")
+        self.model_picker.tag_configure("alternate", background="#1c2534")
         self.model_scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.model_picker.yview)
         self.model_picker.configure(yscrollcommand=self.model_scroll.set)
         self.model_picker.pack(side="left", fill="both", expand=True)
         self.model_picker.bind("<<TreeviewSelect>>", self.update_model_details)
         self.model_picker.bind("<Return>", self.load_model)
         self.model_picker.bind("<Double-1>", self.activate_model_row)
+        self.model_picker.bind("<FocusIn>", lambda _: list_frame.state(["focus"]))
+        self.model_picker.bind("<FocusOut>", lambda _: list_frame.state(["!focus"]))
+        selected = ttk.Frame(self.picker, style="Card.TFrame", padding=(16, 12))
+        selected.pack(fill="x", pady=(13, 0))
+        selected.columnconfigure(0, weight=1)
+        self.model_selection = tk.StringVar(self.root)
         self.model_details = tk.StringVar(self.root)
-        detail = tk.Label(self.picker, textvariable=self.model_details, bg=BG, fg=MUTED,
-                          wraplength=520, justify="left", font=(FONT, 10))
-        buttons = tk.Frame(self.picker, bg=RAIL, padx=10, pady=9)
-        buttons.pack(fill="x")
+        details = tk.Frame(selected, bg=PANEL)
+        details.grid(row=0, column=0, sticky="ew", padx=(0, 14))
+        tk.Label(details, textvariable=self.model_selection, bg=PANEL, fg=TEXT, font=(FONT, 12, "bold"),
+                 justify="left", anchor="w").pack(fill="x")
+        detail = tk.Label(details, textvariable=self.model_details, bg=PANEL, fg=MUTED,
+                          wraplength=280, justify="left", anchor="w", font=(FONT, 10))
+        detail.pack(fill="x", pady=(4, 0))
+        details.bind("<Configure>", lambda event: detail.configure(wraplength=max(130, event.width - 4)))
+        compute = tk.Frame(selected, bg=PANEL)
+        compute.grid(row=0, column=1, sticky="e", pady=(0, 2))
+        ttk.Checkbutton(compute, text="Use GPU", variable=self.use_gpu, style="Panel.TCheckbutton",
+                        command=self.update_model_details).pack(anchor="w")
+        tk.Label(compute, text="Applies on the next load", bg=PANEL, fg=MUTED,
+                 font=(FONT, 9)).pack(anchor="w", padx=2)
+        tk.Frame(selected, bg=BORDER, height=1).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(12, 9))
+        buttons = tk.Frame(selected, bg=PANEL)
+        buttons.grid(row=2, column=0, columnspan=2, sticky="ew")
         self.pick_button = ttk.Button(buttons, text="Load model", command=self.load_model,
                                       style="Send.TButton")
         self.pick_button.pack(side="right")
-        self.uninstall_button = ttk.Button(buttons, text="Uninstall model", command=self.uninstall_selected_model)
-        self.picker_secondary = ttk.Button(buttons)
-        detail.pack(anchor="w", pady=(10, 0))
-        self.picker.bind("<Configure>", lambda event: detail.configure(wraplength=max(200, event.width - 12)))
+        self.uninstall_button = ttk.Button(buttons, text="Uninstall model", command=self.uninstall_selected_model,
+                                          style="Danger.TButton")
+        self.picker_secondary = ttk.Button(buttons, style="Quiet.TButton")
 
-        self.loader = tk.Frame(self.setup, bg=PANEL, padx=26, pady=24,
-                               highlightbackground=BORDER, highlightthickness=1)
+        self.loader = ttk.Frame(self.setup, style="Card.TFrame", padding=(25, 22))
         self.load_title = tk.StringVar(self.root)
         self.load_status = tk.StringVar(self.root)
         tk.Label(self.loader, textvariable=self.load_title, bg=PANEL, fg=TEXT,
@@ -1011,7 +1052,7 @@ class ChatWindow:
         self.progress.pack(fill="x")
         tk.Label(self.loader, textvariable=self.load_status, bg=PANEL, fg=MUTED,
                  wraplength=410, justify="left", font=(FONT, 11)).pack(anchor="w", pady=(9, 0))
-        self.load_back = ttk.Button(self.loader, text="Cancel", command=self.cancel_loading)
+        self.load_back = ttk.Button(self.loader, text="Cancel", command=self.cancel_loading, style="Quiet.TButton")
         self.load_back.pack(anchor="e", pady=(16, 0))
 
     def show_setup(self, card):
@@ -1020,7 +1061,7 @@ class ChatWindow:
         self.setup.place(relwidth=1, relheight=1)
         self.setup.lift()
         if card is self.picker:
-            card.place(relx=0.045, rely=0.06, relwidth=0.91, relheight=0.88)
+            card.place(x=31, y=24, relwidth=1, width=-62, relheight=1, height=-45)
         else:
             card.place(relx=0.5, rely=0.5, anchor="center")
         self.entry.configure(state="disabled")
@@ -1030,6 +1071,7 @@ class ChatWindow:
         self.web_toggle.state(["disabled"])
         self.action.state(["disabled"])
         self.new_button.state(["disabled"])
+        self.models_button.configure(style="Active.Nav.TButton")
         self.models_button.state(["disabled"])
 
     def select_model(self, preferred=None):
@@ -1042,8 +1084,8 @@ class ChatWindow:
             files = []
             empty_message = f"Could not read the model library. {error}"
         self.models = {str(index): item for index, item in enumerate(files)}
-        self.model_picker.configure(height=max(1, min(len(files), 5)))
-        if len(files) > 5:
+        self.model_picker.configure(height=max(1, min(len(files), 4)))
+        if len(files) > 4:
             self.model_scroll.pack(side="right", fill="y", before=self.model_picker)
         else:
             self.model_scroll.pack_forget()
@@ -1080,6 +1122,7 @@ class ChatWindow:
             self.update_model_details()
             self.model_picker.focus_set()
         else:
+            self.model_selection.set("No models available")
             self.model_details.set(empty_message)
             self.pick_button.state(["disabled"])
             self.uninstall_button.pack_forget()
@@ -1107,6 +1150,7 @@ class ChatWindow:
             self.pick_button.state(["disabled"])
             self.uninstall_button.pack_forget()
             return
+        self.model_selection.set(self.model_label(item))
         installed = item.path.is_file()
         action = "Load model" if installed else "Resume download" if self.partial_download(item) else "Download and load"
         if self.ready and self.model_path == item.path and self.model.use_gpu != self.use_gpu.get():
@@ -1119,7 +1163,7 @@ class ChatWindow:
             self.uninstall_button.pack(side="right", padx=(0, 8), after=self.pick_button)
         else:
             self.uninstall_button.pack_forget()
-        self.model_details.set(str(item.path) if installed else f"Download source · {urlsplit(item.url).hostname}")
+        self.model_details.set(str(item.path) if installed else f"Download from {urlsplit(item.url).hostname}")
 
     def add_model(self):
         filename = filedialog.askopenfilename(parent=self.root, title="Add a local GGUF",
@@ -1130,7 +1174,7 @@ class ChatWindow:
         try:
             remember_model(path, MODEL_REGISTRY)
         except (OSError, ValueError) as error:
-            messagebox.showerror("Could not add model", str(error), parent=self.root)
+            show_dialog(self.root, "Could not add model", str(error))
             return
         self.select_model(path)
 
@@ -1143,7 +1187,8 @@ class ChatWindow:
         action = "Delete the downloaded GGUF file from this computer?" if managed else (
             "Remove this model from the library? Its GGUF file stays in its current folder."
         )
-        if not messagebox.askyesno(title, f"{self.model_label(item)}\n\n{action}", parent=self.root):
+        if not show_dialog(self.root, title, f"{self.model_label(item)}\n\n{action}", action=title,
+                           cancel=True, destructive=managed):
             return
         if self.model_path == item.path:
             self.shutdown()
@@ -1152,7 +1197,7 @@ class ChatWindow:
         try:
             uninstall_model(item.path, MODEL_DIR, MODEL_REGISTRY)
         except (OSError, RuntimeError, ValueError) as error:
-            messagebox.showerror(title, str(error), parent=self.root)
+            show_dialog(self.root, title, str(error))
         self.select_model(item.path)
 
     def open_chat(self):
@@ -1166,8 +1211,9 @@ class ChatWindow:
             self.web_toggle.state(["!disabled"])
         self.action.state(["!disabled"])
         self.new_button.state(["!disabled"])
+        self.models_button.configure(style="Nav.TButton")
         self.models_button.state(["!disabled"])
-        self.status.set("Ready  ·  Model loaded locally")
+        self.status.set("Ready")
         self.entry.focus_set()
         self.start_next()
 
@@ -1351,7 +1397,7 @@ class ChatWindow:
             spans = list(markdown_spans(tree.children))
             while spans and not spans[-1][0].strip():
                 spans.pop()
-            if spans:
+            if spans and "md_code" not in spans[-1][1]:
                 last, tags = spans[-1]
                 spans[-1] = last.rstrip("\n"), tags
         else:
@@ -1384,7 +1430,7 @@ class ChatWindow:
             return
         paths = list(dict.fromkeys([*self.attachments, *(Path(name) for name in filenames)]))
         if len(paths) > MAX_ATTACHMENTS:
-            messagebox.showinfo("Attachment limit", f"Choose up to {MAX_ATTACHMENTS} files per message.", parent=self.root)
+            show_dialog(self.root, "Attachment limit", f"Choose up to {MAX_ATTACHMENTS} files per message.")
             return
         self.attachments = paths
         self.update_attachments()
@@ -1441,9 +1487,9 @@ class ChatWindow:
             self.entry.delete("1.0", "end")
             self.entry.edit_reset()
             self.clear_transcript()
-            self.write(("Start a conversation\n", "heading"),
+            self.write(("Start a conversation\n", "welcome"),
                        ("Ask a question, paste code, or attach files.", "notice"))
-            self.status.set("Ready  ·  Model loaded locally")
+            self.status.set("Ready")
             self.entry.focus_set()
         return "break"
 
@@ -1489,7 +1535,8 @@ class ChatWindow:
         self.new_button.state(["disabled"])
         self.models_button.state(["disabled"])
         self.stop_button.state(["!disabled"])
-        self.activity_bar.pack(side="right", padx=(0, 3))
+        self.stop_button.pack(side="left", padx=(0, 7))
+        self.activity_bar.pack(side="right", padx=(0, 10))
         self.activity_bar.start(18)
         self.status.set("Preparing reply…")
         threading.Thread(
@@ -1581,6 +1628,7 @@ class ChatWindow:
             self.activity_bar.stop()
             self.activity_bar.pack_forget()
             self.stop_button.state(["disabled"])
+            self.stop_button.pack_forget()
             self.new_button.state(["!disabled"])
             self.models_button.state(["!disabled"])
             if self.pending:

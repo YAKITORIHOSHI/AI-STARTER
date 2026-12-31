@@ -16,9 +16,10 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from model_library import CHUNK, https_response
+from starter_ui import FONT, MUTED, PANEL, dialog_surface, present_dialog, show_dialog
 
 
 REPOSITORY = "YAKITORIHOSHI/AI-STARTER"
@@ -167,7 +168,7 @@ def install_update(update, path):
 class UpdatePanel:
     """Keep release checks and downloads off the Tk event loop."""
 
-    def __init__(self, root, rail, version, can_restart, foreground, font):
+    def __init__(self, root, rail, version, can_restart):
         self.root = root
         self.version = version
         self.can_restart = can_restart
@@ -179,13 +180,13 @@ class UpdatePanel:
         self.installing = None
         self.applied = False
 
-        panel = tk.Frame(rail, bg=rail.cget("bg"))
-        panel.pack(side="bottom", fill="x", padx=19, pady=18)
+        panel = ttk.Frame(rail, style="Rail.Card.TFrame", padding=(10, 9))
+        panel.pack(side="bottom", fill="x", padx=14, pady=16)
         self.button = ttk.Button(panel, text="Check for updates", command=self.check)
         self.button.pack(fill="x")
-        self.status = tk.Label(panel, text=f"Version {version}", wraplength=182,
-                               justify="left", bg=panel.cget("bg"), fg=foreground, font=font)
-        self.status.pack(anchor="w", pady=(5, 0))
+        self.status = tk.Label(panel, text=f"Version {version}", wraplength=158,
+                               justify="left", bg=PANEL, fg=MUTED, font=(FONT, 9))
+        self.status.pack(anchor="w", padx=2, pady=(5, 0))
         root.protocol("WM_DELETE_WINDOW", self.close_window)
         root.after(1600, self.auto_check)
 
@@ -218,19 +219,21 @@ class UpdatePanel:
 
     def apply(self):
         if not self.can_restart():
-            messagebox.showinfo("Update ready", "Finish the current model task before restarting.", parent=self.root)
+            show_dialog(self.root, "Update ready", "Finish the current model task before restarting.")
             return
-        if not messagebox.askokcancel("Install AI Starter update",
-                                     f"Install version {self.update.version} and restart AI Starter?\n\n"
-                                     "Restarting closes the current conversation.", parent=self.root):
+        if not show_dialog(self.root, "Install AI Starter update",
+                           f"Version {self.update.version} is ready. Restarting closes the current conversation.",
+                           action="Install and restart", cancel=True):
             return
-        dialog = self.installing = tk.Toplevel(self.root)
-        dialog.title("Updating AI Starter")
-        dialog.transient(self.root)
-        dialog.resizable(False, False)
+        dialog, card = dialog_surface(self.root, "Updating AI Starter")
+        self.installing = dialog
         dialog.protocol("WM_DELETE_WINDOW", lambda: None)
-        ttk.Label(dialog, text=f"Installing AI Starter {self.update.version}…", padding=22).pack()
-        dialog.grab_set()
+        tk.Label(card, text=f"Installing version {self.update.version}…", bg=PANEL, fg=MUTED,
+                 font=(FONT, 11)).pack(anchor="w", pady=(8, 12))
+        progress = ttk.Progressbar(card, mode="indeterminate", length=280)
+        progress.pack(fill="x")
+        progress.start(18)
+        present_dialog(dialog, self.root)
         self.start(self.install)
 
     def install(self):
@@ -275,7 +278,7 @@ class UpdatePanel:
                 self.installer = None
                 self.status.configure(text="Update installation failed")
                 self.button.configure(text="Check for updates", command=self.check)
-                messagebox.showerror("Update failed", value, parent=self.root)
+                show_dialog(self.root, "Update failed", value)
             else:
                 self.status.configure(text=value)
             self.button.state(["!disabled"])
