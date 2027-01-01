@@ -28,10 +28,7 @@ from markdown_it.tree import SyntaxTreeNode
 
 from app_updates import UpdatePanel
 from attachments import IMAGE_SUFFIXES, MAX_ATTACHMENTS, read_document, workspace_files
-from chat_routing import (
-    CASUAL_MESSAGE, LINK_REQUEST, OFFLINE_REQUEST, SEARCH_REQUEST, Research, candidate_skills, choose_route,
-    skill_descriptions, topic_words,
-)
+from chat_routing import CASUAL_MESSAGE, Research, candidate_skills, choose_route, needs_web, skill_descriptions, web_text
 from model_library import (
     MODEL_SIZES, download_model, library_owns, read_last_model, read_models, remember_loaded_model, remember_model,
     uninstall_model,
@@ -622,48 +619,27 @@ class LocalModel:
             references.append(f"Workspace file · {path.relative_to(directory).as_posix()}\n{excerpt}")
         return self.fit_reference("\n\n".join(references), WORKSPACE_TOKENS, cancel)
 
-    def plan_route(self, question, turns, summary, candidates, research, allow_web, cancel, local_files=False):
-        actions = ["none"]
-        if allow_web:
-            actions.append("search")
-            if research.pages:
-                actions.append("reuse")
-            if message_urls(question):
-                actions.append("open")
+    def plan_route(self, question, candidates, web_search, previous_question, cancel):
         properties = {
             "skill": {"type": "string", "enum": ["", *candidates]},
-            "action": {"type": "string", "enum": actions},
-            "topic": {"type": "string"},
-            "query": {"type": "string"},
-            "domain": {"type": "string"},
-            "links": {"type": "array", "items": {"type": "string"}, "maxItems": 2},
         }
-        instructions = (
-            "Decide whether answering the latest message requires outside information. Default to none for "
-            "conversation, writing, stable facts, calculations, local files, and supplied text. "
-            "For example, a request to write a Python function uses none, and a request for tomorrow's weather uses search. "
-            "Use search for requested lookups, current information, product specifications, or other facts that need "
-            "external verification. Use open only when the user needs to read a link they supplied. Respect offline "
-            "requests. Reuse verified pages if they cover a follow-up. Keep the current subject for short follow-ups. "
-            "For search, give a precise topic and concise query keywords. Exclude credentials, local paths, and "
-            "unrelated conversation text. Include an official domain and up to two exact official links if known. "
-            "Select a listed skill only for the current MCU Flasher task. Return action and only the fields you use."
-        )
+        instructions = "Select a listed skill only for the current MCU Flasher task. Otherwise use an empty skill."
+        if web_search:
+            properties["query"] = {"type": "string"}
+            instructions += (
+                " Write concise web search keywords for the latest message. Use the previous question only "
+                "if the latest message asks to look it up. Exclude local paths, credentials, and unrelated text."
+            )
         context = {
-            "web_allowed": allow_web,
-            "local_files_available": local_files,
             "skills": candidates,
-            "previous_web_topic": research.topic,
-            "previous_search_verified": bool(research.pages),
-            "summary": summary[:360],
-            "recent_turns": [(user[:420], answer[:380]) for user, answer in turns[-3:]],
+            "previous_question": previous_question[:420],
             "latest_message": question[:1800],
         }
         payload = {
             "messages": model_messages((("system", instructions), ("user", json.dumps(context, ensure_ascii=False)))),
             "max_tokens": 224, "temperature": 0, **thinking_options(False),
             "response_format": {"type": "json_schema", "schema": {
-                "type": "object", "properties": properties, "required": ["action"],
+                "type": "object", "properties": properties, "required": list(properties),
                 "additionalProperties": False,
             }},
         }
@@ -673,7 +649,8 @@ class LocalModel:
         return route if isinstance(route, dict) else {}
 
     def generate(self, turns, summary, question, show_approach, updates, cancel, skill_path=None,
-                 skill_options=None, research=Research(), attachments=(), work_directory=None):
+                 skill_options=None, research=Research(), attachments=(), work_directory=None,
+                 last_turn_used_web=False):
         try:
             casual = not attachments and bool(CASUAL_MESSAGE.fullmatch(question))
             files = self.read_attachments(attachments, question, updates, cancel) if attachments else ""
@@ -683,28 +660,23 @@ class LocalModel:
             candidates = candidate_skills(
                 {name: description for name, (_, description) in (skill_options or {}).items()}, question, turns
             )
-            local = casual or (bool(attachments) and question == ATTACHMENT_PROMPT)
-            can_browse = not local and not OFFLINE_REQUEST.search(question)
-            urls = message_urls(question) if can_browse else []
-            direct = bool(urls and (question.strip() in urls or LINK_REQUEST.match(question)))
-            explicit = bool(SEARCH_REQUEST.match(question))
-            allow_web = can_browse and (WEB_AVAILABLE or direct or explicit)
-            proposed = {"action": "open"} if direct else {}
-            reuse = (allow_web and research.pages and not urls and not explicit
-                     and topic_words(question) <= topic_words(research.topic))
-            if reuse:
-                proposed = {"action": "reuse"}
-            elif candidates or (allow_web and WEB_AVAILABLE and not direct):
+            web_reason = needs_web(question, research, last_turn_used_web)
+            allow_web = web_reason is not None
+            search_web = allow_web and web_reason in ("explicit", "fresh")
+            urls = message_urls(web_text(question)) if web_reason == "link" else ()
+            previous_question = turns[-1][0] if turns else ""
+            proposed = {}
+            if candidates or (search_web and WEB_AVAILABLE):
                 updates.put(("browsing", "Choosing references"))
                 try:
-                    proposed = self.plan_route(question, turns, summary, candidates, research, allow_web, cancel, bool(files))
-                    if direct:
-                        proposed["action"] = "open"
+                    proposed = self.plan_route(web_text(question), candidates, search_web,
+                                               web_text(previous_question), cancel)
                 except InterruptedError:
                     raise
                 except (OSError, http.client.HTTPException, RuntimeError, ValueError, KeyError, TypeError):
                     pass
-            route = choose_route(proposed, candidates, question, research, allow_web, urls)
+            route = choose_route(proposed, candidates, question, research if last_turn_used_web else Research(),
+                                 web_reason, urls, previous_question)
             if route.skill:
                 skill_path = skill_options[route.skill][0]
                 updates.put(("skill_selected", route.skill))
@@ -720,7 +692,7 @@ class LocalModel:
                         pages = tuple(browse(cancel, urls=route.links))
                         topic = pages[0].title
                     else:
-                        pages = tuple(browse(cancel, query=route.query, topic=topic, domain=route.domain, links=route.links))
+                        pages = tuple(browse(cancel, query=route.query, topic=topic))
                 except InterruptedError:
                     raise
                 except (OSError, http.client.HTTPException, RuntimeError, ValueError) as error:
@@ -1553,6 +1525,7 @@ class ChatWindow:
             self.turns.clear()
             self.summary = ""
             self.research = Research()
+            self.last_turn_used_web = False
             self.attachments.clear()
             self.update_attachments()
             self.clear_queue()
@@ -1620,10 +1593,12 @@ class ChatWindow:
             kwargs={
                 "skill_options": self.skill_options if request.skill == AUTO_SKILL else None,
                 "research": self.research,
+                "last_turn_used_web": self.last_turn_used_web,
                 "attachments": request.files,
                 "work_directory": request.work_directory,
             },
         ).start()
+        self.last_turn_used_web = False
         self.root.after(40, self.poll)
 
     def stop_reply(self):
@@ -1648,6 +1623,7 @@ class ChatWindow:
             elif event == "research":
                 self.research = value
             elif event == "web_sources":
+                self.last_turn_used_web = True
                 self.web_activity = ""
                 reused, pages = value
                 sources = [(f"[{index}] {title}\n{url}\n", "notice")

@@ -9,10 +9,10 @@ if TYPE_CHECKING:
 
 
 FILLER_WORDS = frozenset("""
-    about also an and answer are as at be by can could did do does dumb find for from give had has have help how
+    about also an and answer are as at be browse by can check could did do does dumb find for from give had has have help how
     in information internet into is it its just know latest look mean me need now none of okay ok on only please
-    search see show should some tell than thanks that the them then there these they this those
-    to use using want was web were what when where which who why will with would yeah yes you your
+    search see show should some tell than thanks that the them then there these they this those summarize summarise
+    to up use using want was web were what when where which who why will with would yeah yes you your
     official specification specifications spec specs technical documentation docs page pages
     available google bing result results website
 """.split())
@@ -20,23 +20,72 @@ PROJECT_WORDS = frozenset("""
     arduino esp32 flasher gpio lite mcu micropython ota serial simulator sketch upload
 """.split())
 QUERY_DETAILS = frozenset("documentation latest official spec specs specification specifications technical".split())
+ONLINE = (r"(?:search|browse) (?:the (?:web|internet)|online)|(?:look up|find|check) online"
+          r"|look (?:it|this|that) up|google (?:for|it|this|that)")
 SEARCH_REQUEST = re.compile(
-    r"^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
-    r"(?:search (?:the (?:web|internet)|online)|browse (?:the (?:web|internet)|online)"
-    r"|(?:look up|find|check) online|google for)\b", re.IGNORECASE
+    rf"\b(?:{ONLINE}|search (?:for|it|this|that))\b"
+    r"|(?:^\s*|[.!?,;:]\s*|\b(?:please|you|then|and|to|maybe)\s+)"
+    r"(?:search|look up|google(?!\s+(?:chrome|cloud|docs|drive|maps|play|sheets|pixel|gemini)\b))(?=\s+\S)",
+    re.IGNORECASE,
 )
+ONLINE_REQUEST = re.compile(rf"\b(?:{ONLINE})\b", re.IGNORECASE)
 LINK_REQUEST = re.compile(
-    r"^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:open|read|visit|fetch|check|summari[sz]e)"
-    r"\s+(?:(?:the )?(?:page|link|article) at\s+)?(?:<|\[[^\]]+\]\()?https?://", re.IGNORECASE
+    r"\b(?:open|read|visit|fetch|check|summari[sz]e|review)\b"
+    r"|\b(?:explain|what(?:['’]s| is) (?:on|at|in)) (?:this|the) (?:page|website|article|link)\b",
+    re.IGNORECASE,
 )
 OFFLINE_REQUEST = re.compile(
     r"\b(?:offline only|(?:answer|respond|reply) offline|(?:no|without) (?:web (?:browsing|search)|internet)"
-    r"|(?:do not|don['’]t) (?:browse|search online|(?:use|search) (?:the )?(?:web|internet)))\b", re.IGNORECASE
+    r"|(?:do not|don['’]t) (?:browse|google|search online|(?:use|search) (?:the )?(?:web|internet)))\b", re.IGNORECASE
+)
+FRESH_REQUEST = re.compile(
+    r"\b(?:latest|today|tomorrow|news|price[sd]?|weather|forecast|release date|right now|"
+    r"current (?:[a-z0-9.+-]+ ){0,2}(?:version|release|time|price|status)|(?:this|next) (?:week|month|year))\b",
+    re.IGNORECASE,
+)
+CODE_REQUEST = re.compile(
+    r"\b(?:current (?:working )?directory|(?:my|this|the) (?:code|script|function|repository)|"
+    r"(?:write|create|build|generate|implement|debug|fix|refactor|show)\b[^\n]{0,90}\b"
+    r"(?:code|script|program|function|class|query|implementation|snippet|hello world)|"
+    r"(?:how (?:do|can) (?:I|we)|how to|get|print|read|format|calculate)\b[^\n]{0,90}\b"
+    r"(?:in|using) (?:bash|python|javascript|typescript|kotlin|java|rust|sql))\b", re.IGNORECASE,
+)
+FOLLOW_UP = re.compile(
+    r"(?:(?:sources?|citations?|links?)(?: for (?:it|that|this))?|(?:can you )?cite (?:your |the )?sources|"
+    r"more (?:details|sources)|(?:can you )?tell me more(?: about (?:it|that|this))?|"
+    r"(?:can you )?elaborate(?: on (?:it|that|this))?|where did you (?:find|get) (?:it|that|this)|"
+    r"what about (?:it|that|this)|is that (?:right|correct|still true))", re.IGNORECASE,
 )
 CASUAL_MESSAGE = re.compile(
-    r"\s*(?:(?:hey|hi|hello)(?: there)?|good (?:morning|afternoon|evening)|"
-    r"thank(?:s| you)(?: very much)?|ok(?:ay)?|cool|great|nice)[!?.\s]*", re.IGNORECASE
+    r"\s*(?:(?:hey+|hi+|hello|yo+)(?: (?:there|claude|qwen|chatgpt|assistant))?|"
+    r"good (?:morning|afternoon|evening)|how are you|kumusta|"
+    r"(?:ok(?:ay)?[ ,]+)?thank(?:s| you)(?: very much| then)?|ok(?:ay)?|cool|great|nice)[!?.\s]*", re.IGNORECASE
 )
+CODE_BLOCK = re.compile(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)|\Z)")
+INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
+
+
+def web_text(question):
+    return INLINE_CODE.sub(" ", CODE_BLOCK.sub(" ", question))
+
+
+def needs_web(question, research, last_turn_used_web):
+    question = web_text(question)
+    if OFFLINE_REQUEST.search(question):
+        return None
+    coding = CODE_REQUEST.search(question)
+    # Test link intent outside the URL so a path like /read can't trigger it.
+    outside_url = re.sub(r"https?://\S+", " ", question, flags=re.IGNORECASE)
+    if not coding and outside_url != question and LINK_REQUEST.search(outside_url):
+        return "link"
+    if ONLINE_REQUEST.search(outside_url) or (not coding and SEARCH_REQUEST.search(outside_url)):
+        return "explicit"
+    if not coding and FRESH_REQUEST.search(outside_url):
+        return "fresh"
+    follow_up = question.strip(" \t\n.!?")
+    if last_turn_used_web and research.pages and FOLLOW_UP.fullmatch(follow_up):
+        return "follow_up"
+    return None
 
 
 @dataclass(frozen=True)
@@ -52,7 +101,6 @@ class Route:
     action: str = "none"
     topic: str = ""
     query: str = ""
-    domain: str = ""
     links: tuple[str, ...] = ()
 
 
@@ -101,7 +149,7 @@ def clean_query(text):
     )[:160].strip()
 
 
-def choose_route(proposed, candidates, question, research, allow_web, urls=()):
+def choose_route(proposed, candidates, question, research, web_reason, urls=(), previous_question=""):
     skill = proposed.get("skill", "")
     if not isinstance(skill, str) or skill not in candidates:
         skill = ""
@@ -111,45 +159,21 @@ def choose_route(proposed, candidates, question, research, allow_web, urls=()):
             skill = named
     if not skill and not proposed and candidates and "mcu flasher" in question.casefold():
         skill = next(iter(candidates))
-    if not allow_web:
-        return Route(skill=skill)
-
-    latest = topic_words(question)
-    action = proposed.get("action", "none")
-    if action == "open" and urls:
+    if web_reason == "link" and urls:
         return Route(skill=skill, action="open", links=tuple(urls))
-    if SEARCH_REQUEST.match(question):
-        action = "search"
-    elif not latest and research.pages and action == "search":
-        action = "reuse"
-    if action == "reuse":
-        if research.pages:
-            return Route(skill=skill, action=action, topic=research.topic)
-        action = "search" if research.topic else "none"
-    if action != "search":
+    if web_reason == "follow_up" and research.pages:
+        return Route(skill=skill, action="reuse", topic=research.topic)
+    if web_reason not in ("explicit", "fresh"):
         return Route(skill=skill)
 
-    proposed_topic = proposed.get("topic", "")
+    topic = clean_query(web_text(question))
+    if web_reason == "explicit" and not topic_words(topic):
+        topic = research.topic or clean_query(web_text(previous_question))
+    terms = topic_words(topic)
+    if not terms:
+        return Route(skill=skill)
     proposed_query = proposed.get("query", "")
-    topic = proposed_topic.strip()[:100] if isinstance(proposed_topic, str) else ""
     query = clean_query(proposed_query) if isinstance(proposed_query, str) else ""
-    if topic_words(topic) and latest and not topic_words(topic) & (latest | topic_words(research.topic)):
-        proposed = {}
-        topic = ""
-        query = ""
-    if research.topic and latest <= topic_words(research.topic):
-        if not topic_words(query) & topic_words(research.topic):
-            query = research.query
-        topic = research.topic
-    topic = topic if topic_words(topic) else (clean_query(question) or research.topic)
-    query = query or clean_query(topic)
-    if not query or not topic_words(topic):
-        return Route(skill=skill)
-
-    domain = proposed.get("domain", "")
-    domain = domain.strip().lower() if isinstance(domain, str) else ""
-    if not re.fullmatch(r"(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,24}", domain):
-        domain = ""
-    suggested = proposed.get("links", [])
-    links = tuple(url for url in suggested[:2] if isinstance(url, str) and url.startswith("https://")) if isinstance(suggested, list) else ()
-    return Route(skill, action, topic, query, domain, links)
+    if len(terms & topic_words(query)) < min(2, len(terms)):
+        query = research.query if topic == research.topic and research.query else clean_query(topic)
+    return Route(skill=skill, action="search", topic=topic, query=query)
