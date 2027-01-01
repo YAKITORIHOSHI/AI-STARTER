@@ -2,10 +2,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from model_library import model_links, read_models, remember_model, uninstall_model
+from model_library import model_links, read_last_model, read_models, read_settings, remember_model, remember_setting, uninstall_model
 
 
 class ModelLibraryTest(unittest.TestCase):
+    def test_gpu_preference_saves_without_a_loaded_model(self):
+        with TemporaryDirectory() as tmp:
+            settings = Path(tmp) / "settings.json"
+            self.assertEqual(read_last_model(Path(tmp) / "last-model.json"), (None, None))
+            remember_setting(settings, "use_gpu", False)
+            remember_setting(settings, "custom_instructions", "Use Celsius.")
+            self.assertEqual(read_settings(settings), {"use_gpu": False, "custom_instructions": "Use Celsius."})
+            self.assertFalse(settings.with_suffix(".tmp").exists())
+
     def test_missing_link_is_listed_and_local_registration_survives_reload(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

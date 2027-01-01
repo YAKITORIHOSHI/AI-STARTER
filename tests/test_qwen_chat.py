@@ -2,6 +2,7 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from queue import SimpleQueue
+from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 from threading import Event
 import tkinter as tk
@@ -10,7 +11,7 @@ from unittest.mock import Mock, patch
 from model_library import remember_loaded_model
 from qwen_chat import (
     CONTEXT_TOKENS, CONTINUE_PROMPT, ChatWindow, LocalModel, MARKDOWN, SKILL_CHARS, chat_messages, markdown_spans,
-    mcu_skills, reference_excerpt, reply_parts, thinking_options,
+    gpu_available, mcu_skills, reference_excerpt, reply_parts, thinking_options,
 )
 
 
@@ -25,6 +26,7 @@ class ChatTest(unittest.TestCase):
             TemporaryDirectory() as folder,
             patch("qwen_chat.MODEL_DIR", Path(folder)),
             patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
+            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
             patch("qwen_chat.APP_VERSION", ""),
         ):
             app = ChatWindow(root, "llama-server")
@@ -68,6 +70,7 @@ class ChatTest(unittest.TestCase):
             with (
                 patch("qwen_chat.MODEL_DIR", directory),
                 patch("qwen_chat.MODEL_REGISTRY", directory / "added-models.json"),
+                patch("qwen_chat.APP_SETTINGS", directory / "settings.json"),
                 patch("qwen_chat.APP_VERSION", ""),
                 patch.object(root, "after") as schedule,
             ):
@@ -91,11 +94,54 @@ class ChatTest(unittest.TestCase):
                 if use_gpu:
                     self.assertEqual(model.device_label(), "CPU · No layers offloaded to GPU")
                     model.log.write_text("load_tensors: offloaded 25/49 layers to GPU\n", encoding="utf-8")
-                    self.assertEqual(model.device_label(), "GPU · 25/49 layers")
+                    self.assertEqual(model.device_label(), "GPU · 25/49 layers · limited by available VRAM")
+                    model.log.write_text("load_tensors: offloaded 49/49 layers to GPU\n", encoding="utf-8")
+                    self.assertEqual(model.device_label(), "GPU · 49/49 layers")
                 else:
                     self.assertEqual(command[command.index("--device") + 1], "none")
                     self.assertIn("--no-mmproj-offload", command)
                     self.assertEqual(model.device_label(), "CPU")
+
+    def test_device_detection_checks_the_runtime_listing(self):
+        with patch("qwen_chat.subprocess.run") as run:
+            for listing, expected in (
+                ("Available devices:\n  Vulkan0: NVIDIA RTX 2060 (8192 MiB)\n", True),
+                ("Available devices:\n  CUDA0: NVIDIA RTX 2060 (8192 MiB)\n", True),
+                ("Available devices:\n  Vulkan0: llvmpipe (CPU software renderer)\n", False),
+                ("Vulkan backend loaded\nAvailable devices:\n", False),
+            ):
+                with self.subTest(listing=listing):
+                    run.return_value.stdout = listing
+                    self.assertEqual(gpu_available("llama-server"), expected)
+            run.side_effect = TimeoutExpired("llama-server", 5)
+            self.assertFalse(gpu_available("llama-server"))
+
+    def test_gpu_toggle_saves_and_immediately_reloads_active_model(self):
+        try:
+            root = tk.Tk(className="AIStarter")
+        except tk.TclError:
+            self.skipTest("A desktop display is required.")
+        self.addCleanup(root.destroy)
+        with (
+            TemporaryDirectory() as folder,
+            patch("qwen_chat.MODEL_DIR", Path(folder)),
+            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
+            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
+            patch("qwen_chat.APP_VERSION", ""),
+            patch("qwen_chat.gpu_available", return_value=True) as detect,
+        ):
+            from model_library import read_settings
+
+            app = ChatWindow(root, "llama-server")
+            self.assertTrue(app.use_gpu.get())
+            detect.assert_called_once_with("llama-server")
+            app.ready, app.model = True, Mock(use_gpu=True)
+            app.model_path = Path(folder) / "in-use.gguf"
+            app.model_name.set("Active model")
+            with patch.object(app, "begin_load") as load:
+                app.gpu_button.invoke()
+                self.assertIs(read_settings(Path(folder) / "settings.json")["use_gpu"], False)
+                load.assert_called_once_with(app.model_path, "Active model")
 
     def test_streaming_never_shows_partial_tags(self):
         approach = "Use a small example."
@@ -164,13 +210,15 @@ class ChatTest(unittest.TestCase):
         updates, cancel = SimpleQueue(), Event()
 
         skill = "Selected project guidance."
-        messages, reply_limit = model.reply_context(turns, "", "What is our project?", False, updates, cancel, skill)
+        messages, reply_limit = model.reply_context(turns, "", "What is our project?", False, updates, cancel, skill,
+                                                    custom_instructions="Use metric units.")
 
         model.summarize.assert_called_once_with("", [old], cancel)
         self.assertEqual(turns, [old, recent])
         self.assertEqual(updates.get_nowait(), ("compacting", None))
         self.assertEqual(updates.get_nowait(), ("compacted", ("The project codename is Cedar.", [recent], 1)))
         self.assertEqual(messages[1]["content"], skill)
+        self.assertIn("Use metric units.", messages[0]["content"])
         self.assertIn("The project codename is Cedar.", messages[3]["content"])
         self.assertEqual(messages[-3]["content"], recent[0])
         self.assertEqual(reply_limit, CONTEXT_TOKENS - sum(len(item["content"]) for item in messages))

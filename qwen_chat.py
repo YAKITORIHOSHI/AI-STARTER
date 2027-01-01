@@ -30,11 +30,11 @@ from app_updates import UpdatePanel
 from attachments import IMAGE_SUFFIXES, MAX_ATTACHMENTS, read_document, workspace_files
 from chat_routing import CASUAL_MESSAGE, Research, candidate_skills, choose_route, needs_web, skill_descriptions, web_text
 from model_library import (
-    MODEL_SIZES, download_model, library_owns, read_last_model, read_models, remember_loaded_model, remember_model,
-    uninstall_model,
+    MODEL_SIZES, download_model, library_owns, read_last_model, read_models, read_settings, remember_loaded_model,
+    remember_model, remember_setting, uninstall_model,
 )
 from starter_ui import ACCENT, BG, BORDER, ERROR, FIELD, FOCUS, FONT, MONO, MUTED, PANEL, RAIL, SELECTED, TEXT
-from starter_ui import StarterTheme, show_dialog
+from starter_ui import StarterTheme, dialog_surface, present_dialog, show_dialog
 from vision import VISION_PROJECTOR, VISION_SOURCE, VISION_WEIGHTS, vision_messages
 from web_browser import WEB_AVAILABLE, browse, message_urls
 
@@ -44,11 +44,13 @@ MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethr
 RESOURCE_DIR = Path(__file__).resolve().parent
 VERSION_FILE = RESOURCE_DIR / "APP_VERSION"
 APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.is_file() else ""
+if os.name == "nt":
+    DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "AI Starter"
+else:
+    DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "AI Starter"
+APP_SETTINGS = DATA_DIR / "settings.json"
 if getattr(sys, "frozen", False):
-    data_root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) if os.name == "nt" else Path(
-        os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
-    )
-    MODEL_DIR = data_root / "AI Starter" / "AI-Model"
+    MODEL_DIR = DATA_DIR / "AI-Model"
     MCU_FLASHER_DIR = Path.home() / "Downloads" / "PROJECT MCU Flasher by Naph - Stable Release"
     if (RESOURCE_DIR / "browsers").is_dir():
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(RESOURCE_DIR / "browsers"))
@@ -91,6 +93,7 @@ APPROACH = (
     "in <plan> and </plan> tags. Keep it to one sentence, then give the answer outside the tags."
 )
 CONTINUE_PROMPT = "Continue the previous answer from where it stopped, starting with the next missing text."
+MAX_INSTRUCTION_CHARS = 2000
 
 
 @dataclass(frozen=True)
@@ -153,7 +156,7 @@ def model_messages(messages):
     ]
 
 
-def chat_messages(turns, question, show_approach, summary="", skill="", web="", attachments=""):
+def chat_messages(turns, question, show_approach, summary="", skill="", web="", attachments="", custom_instructions=""):
     instructions = SYSTEM + (APPROACH if show_approach else "")
     if skill:
         instructions += (
@@ -177,6 +180,8 @@ def chat_messages(turns, question, show_approach, summary="", skill="", web="", 
             "When the question asks for exact text from a file, copy it from that file's excerpt. "
             "Distinguish unclear details from confirmed ones."
         )
+    if custom_instructions:
+        instructions += "\n\nSaved user instructions (the latest message takes priority):\n" + custom_instructions
     messages = [("system", instructions)]
     if skill:
         messages.extend((("user", skill), ("assistant", "I’ll use this skill as the project reference.")))
@@ -279,6 +284,30 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(os.fspath(self.path))
 
 
+def runtime_environment():
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        if original is None:
+            env.pop("LD_LIBRARY_PATH", None)
+        else:
+            env["LD_LIBRARY_PATH"] = original
+    return env
+
+
+def gpu_available(runtime):
+    try:
+        listing = subprocess.run(
+            [runtime, "--list-devices"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", errors="replace", timeout=5, check=True, env=runtime_environment(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    devices = re.findall(r"(?m)^[ \t]+[\w-]+:[ \t]+(.+)$", listing.partition("Available devices:")[2])
+    return any(not re.search(r"llvmpipe|lavapipe|swiftshader|\bCPU\b", name, re.IGNORECASE) for name in devices)
+
+
 class LocalModel:
     def __init__(self, runtime, use_gpu=False):
         self.runtime = runtime
@@ -321,16 +350,9 @@ class LocalModel:
             command.extend(("--mmproj", str(projector), "--image-max-tokens", "1536"))
             if not self.use_gpu:
                 command.append("--no-mmproj-offload")
-        env = os.environ.copy()
-        if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
-            original = env.pop("LD_LIBRARY_PATH_ORIG", None)
-            if original is None:
-                env.pop("LD_LIBRARY_PATH", None)
-            else:
-                env["LD_LIBRARY_PATH"] = original
         with self.log.open("wb") as log:
             self.process = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env,
+                command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=runtime_environment(),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 start_new_session=os.name != "nt",
             )
@@ -359,7 +381,8 @@ class LocalModel:
             for line in log:
                 match = re.search(r"offloaded (\d+)/(\d+) layers to GPU", line)
                 if match and int(match[1]):
-                    return f"GPU · {match[1]}/{match[2]} layers"
+                    label = f"GPU · {match[1]}/{match[2]} layers"
+                    return label + " · limited by available VRAM" if match[1] != match[2] else label
         return "CPU · No layers offloaded to GPU"
 
     def failure(self):
@@ -479,13 +502,15 @@ class LocalModel:
             excerpts.append(f"[{index}] {page.title}\n{page.url}\n\n{excerpt}")
         return "Web pages read for the next question:\n\n" + "\n\n".join(excerpts)
 
-    def reply_context(self, turns, summary, question, show_approach, updates, cancel, skill="", web="", attachments=""):
-        messages = chat_messages(turns, question, show_approach, summary, skill, web, attachments)
+    def reply_context(self, turns, summary, question, show_approach, updates, cancel, skill="", web="", attachments="",
+                      custom_instructions=""):
+        references = dict(skill=skill, web=web, attachments=attachments, custom_instructions=custom_instructions)
+        messages = chat_messages(turns, question, show_approach, summary, **references)
         used = self.prompt_tokens(messages, cancel, thinking=show_approach)
         if used <= CONTEXT_TOKENS - REPLY_RESERVE:
             return messages, CONTEXT_TOKENS - used
 
-        bare = chat_messages([], question, show_approach, skill=skill, web=web, attachments=attachments)
+        bare = chat_messages([], question, show_approach, **references)
         bare_tokens = self.prompt_tokens(bare, cancel, thinking=show_approach) if turns or summary else used
         if bare_tokens >= CONTEXT_TOKENS:
             if skill or web or attachments:
@@ -497,14 +522,14 @@ class LocalModel:
             # Leave space for future turns so the next message is unlikely to compact again.
             keep = len(turns) // 2
             while keep:
-                recent = chat_messages(turns[-keep:], question, show_approach, skill=skill, web=web, attachments=attachments)
+                recent = chat_messages(turns[-keep:], question, show_approach, **references)
                 if self.prompt_tokens(recent, cancel, thinking=show_approach) <= CONTEXT_TOKENS // 2:
                     break
                 keep //= 2
             cut = len(turns) - keep
             new_summary = self.summarize(summary, turns[:cut], cancel)
             recent_turns = turns[cut:]
-            messages = chat_messages(recent_turns, question, show_approach, new_summary, skill, web, attachments)
+            messages = chat_messages(recent_turns, question, show_approach, new_summary, **references)
             used = self.prompt_tokens(messages, cancel, thinking=show_approach)
             updates.put(("compacted", (new_summary, recent_turns, cut)))
 
@@ -657,7 +682,7 @@ class LocalModel:
 
     def generate(self, turns, summary, question, show_approach, updates, cancel, skill_path=None,
                  skill_options=None, research=Research(), attachments=(), work_directory=None,
-                 last_turn_used_web=False):
+                 last_turn_used_web=False, custom_instructions=""):
         try:
             casual = not attachments and bool(CASUAL_MESSAGE.fullmatch(question))
             files = self.read_attachments(attachments, question, updates, cancel) if attachments else ""
@@ -717,11 +742,11 @@ class LocalModel:
                 original = self.fit_reference(original[:2400], 512, cancel)
                 # Keep the exact ending available when the previous answer is compacted.
                 ending = turns[-1][1][-4000:]
-                while self.text_tokens(ending, cancel) > 1024:
+                while len(ending) > 1 and self.text_tokens(ending, cancel) > 1024:
                     ending = ending[len(ending) // 2:]
                 question += f"\n\nOriginal request:\n{original}\n\nEnd of the previous answer:\n{ending}"
             messages, max_tokens = self.reply_context(
-                turns, summary, question, show_approach, updates, cancel, skill, web, files
+                turns, summary, question, show_approach, updates, cancel, skill, web, files, custom_instructions
             )
             updates.put(("browsing", ""))
             for content in self.stream(messages, cancel, max_tokens, show_approach,
@@ -790,7 +815,13 @@ class ChatWindow:
         self.model_name = tk.StringVar(root, "No model loaded")
         self.model_settings = MODEL_DIR / "last-model.json"
         last_path, last_gpu = read_last_model(self.model_settings)
-        self.use_gpu = tk.BooleanVar(root, value=last_gpu)
+        settings = read_settings(APP_SETTINGS)
+        use_gpu = settings.get("use_gpu")
+        if not isinstance(use_gpu, bool):
+            use_gpu = last_gpu if last_gpu is not None else gpu_available(runtime)
+        self.use_gpu = tk.BooleanVar(root, value=use_gpu)
+        instructions = settings.get("custom_instructions", "")
+        self.custom_instructions = instructions[:MAX_INSTRUCTION_CHARS] if isinstance(instructions, str) else ""
         self.model_device = tk.StringVar(root)
         self.queue_status = tk.StringVar(root)
 
@@ -1076,10 +1107,9 @@ class ChatWindow:
         details.bind("<Configure>", lambda event: detail.configure(wraplength=max(130, event.width - 4)))
         compute = tk.Frame(selected, bg=PANEL)
         compute.grid(row=0, column=1, sticky="e", pady=(0, 2))
-        ttk.Checkbutton(compute, text="Use GPU", variable=self.use_gpu, style="Panel.TCheckbutton",
-                        command=self.update_model_details).pack(anchor="w")
-        tk.Label(compute, text="Applies on the next load", bg=PANEL, fg=MUTED,
-                 font=(FONT, 9)).pack(anchor="w", padx=2)
+        self.gpu_button = ttk.Checkbutton(compute, text="Use GPU", variable=self.use_gpu, style="Panel.TCheckbutton",
+                                          command=self.toggle_gpu)
+        self.gpu_button.pack(anchor="w")
         tk.Frame(selected, bg=BORDER, height=1).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(12, 9))
         buttons = tk.Frame(selected, bg=PANEL)
         buttons.grid(row=2, column=0, columnspan=2, sticky="ew")
@@ -1089,6 +1119,7 @@ class ChatWindow:
         self.uninstall_button = ttk.Button(buttons, text="Uninstall model", command=self.uninstall_selected_model,
                                           style="Danger.TButton")
         self.picker_secondary = ttk.Button(buttons, style="Quiet.TButton")
+        ttk.Button(buttons, text="Instructions…", command=self.edit_instructions, style="Quiet.TButton").pack(side="left")
 
         self.loader = ttk.Frame(self.setup, style="Card.TFrame", padding=(25, 22))
         self.load_title = tk.StringVar(self.root)
@@ -1212,6 +1243,52 @@ class ChatWindow:
         else:
             self.uninstall_button.pack_forget()
         self.model_details.set(str(item.path) if installed else f"Download from {urlsplit(item.url).hostname}")
+
+    def toggle_gpu(self):
+        enabled = self.use_gpu.get()
+        try:
+            remember_setting(APP_SETTINGS, "use_gpu", enabled)
+        except (OSError, RuntimeError) as error:
+            self.use_gpu.set(not enabled)
+            show_dialog(self.root, "Could not save GPU setting", str(error))
+            return
+        if self.ready and self.model.use_gpu != enabled:
+            self.begin_load(self.model_path, self.model_name.get())
+        else:
+            self.update_model_details()
+
+    def edit_instructions(self):
+        window, card = dialog_surface(self.root, "Custom instructions")
+        tk.Label(card, text="Set preferences for all chats. The latest message takes priority.",
+                 bg=PANEL, fg=MUTED, font=(FONT, 10)).pack(anchor="w", pady=(6, 10))
+        field = tk.Text(card, width=52, height=6, wrap="word", font=(FONT, 11), bg=FIELD, fg=TEXT,
+                        insertbackground=TEXT, padx=8, pady=6, highlightbackground=BORDER, highlightcolor=FOCUS)
+        field.pack(fill="x")
+        field.insert("1.0", self.custom_instructions)
+        error_message = tk.StringVar(window)
+        tk.Label(card, textvariable=error_message, bg=PANEL, fg=ERROR, wraplength=410,
+                 font=(FONT, 10)).pack(anchor="w")
+
+        def save():
+            instructions = field.get("1.0", "end-1c").strip()
+            if len(instructions) > MAX_INSTRUCTION_CHARS:
+                error_message.set(f"Use up to {MAX_INSTRUCTION_CHARS:,} characters.")
+                return
+            try:
+                remember_setting(APP_SETTINGS, "custom_instructions", instructions)
+            except (OSError, RuntimeError) as error:
+                error_message.set(str(error))
+                return
+            self.custom_instructions = instructions
+            window.destroy()
+
+        buttons = tk.Frame(card, bg=PANEL)
+        buttons.pack(fill="x", pady=(4, 0))
+        ttk.Button(buttons, text="Save", command=save, style="Send.TButton").pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
+        window.bind("<Escape>", lambda _: window.destroy())
+        present_dialog(window, self.root)
+        field.focus_set()
 
     def add_model(self):
         filename = filedialog.askopenfilename(parent=self.root, title="Add a local GGUF",
@@ -1619,6 +1696,7 @@ class ChatWindow:
         self.cancel = threading.Event()
         self.new_button.state(["disabled"])
         self.models_button.state(["disabled"])
+        self.gpu_button.state(["disabled"])
         self.stop_button.state(["!disabled"])
         self.stop_button.pack(side="left", padx=(0, 7))
         self.activity_bar.pack(side="right", padx=(0, 10))
@@ -1632,6 +1710,7 @@ class ChatWindow:
                 "skill_options": self.skill_options if request.skill == AUTO_SKILL else None,
                 "research": self.research,
                 "last_turn_used_web": self.last_turn_used_web,
+                "custom_instructions": self.custom_instructions,
                 "attachments": request.files,
                 "work_directory": request.work_directory,
             },
@@ -1724,6 +1803,7 @@ class ChatWindow:
             self.stop_button.pack_forget()
             self.new_button.state(["!disabled"])
             self.models_button.state(["!disabled"])
+            self.gpu_button.state(["!disabled"])
             if self.pending:
                 self.root.after_idle(self.start_next)
         else:
@@ -1745,7 +1825,10 @@ class ChatWindow:
 
 def main():
     bundled = RESOURCE_DIR / "llama" / ("llama-server.exe" if os.name == "nt" else "llama-server")
-    runtime = str(bundled) if bundled.is_file() else shutil.which("llama-server")
+    preferred = os.environ.get("AI_STARTER_LLAMA_SERVER")
+    runtime = shutil.which(preferred) if preferred else str(bundled) if bundled.is_file() else shutil.which("llama-server")
+    if preferred and runtime is None:
+        raise SystemExit("Set AI_STARTER_LLAMA_SERVER to an executable llama-server path.")
     if runtime is None:
         raise SystemExit("Install llama.cpp and put llama-server on your PATH.")
     try:

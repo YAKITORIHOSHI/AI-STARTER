@@ -78,14 +78,28 @@ def remember_model(path, registry):
     update_registration(path, registry, add=True)
 
 
-def read_last_model(settings):
+def read_settings(settings):
     try:
         data = json.loads(settings.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None, False
-    if isinstance(data, dict) and isinstance(data.get("path"), str) and isinstance(data.get("use_gpu"), bool):
-        return Path(data["path"]), data["use_gpu"]
-    return None, False
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_last_model(settings):
+    data = read_settings(settings)
+    path, gpu = data.get("path"), data.get("use_gpu")
+    return Path(path) if isinstance(path, str) and path else None, gpu if isinstance(gpu, bool) else None
+
+
+def remember_setting(settings, key, value):
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    with download_lock(settings.with_suffix(".lock"), "Settings are being saved in another window. Try again."):
+        data = read_settings(settings)
+        data[key] = value
+        staging = settings.with_suffix(".tmp")
+        staging.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
+        staging.replace(settings)
 
 
 def remember_loaded_model(settings, path, use_gpu):
@@ -122,7 +136,7 @@ def uninstall_model(path, directory, registry):
 
 
 @contextmanager
-def download_lock(path):
+def download_lock(path, conflict="This model is already downloading in another window."):
     with path.open("a+b") as lock:
         try:
             if os.name == "nt":
@@ -133,7 +147,7 @@ def download_lock(path):
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
-            raise RuntimeError("This model is already downloading in another window.") from error
+            raise RuntimeError(conflict) from error
         yield
 
 
