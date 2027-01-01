@@ -7,19 +7,13 @@ import json
 import os
 from pathlib import Path
 import platform
-from queue import Empty, SimpleQueue
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
-import threading
 import time
-import tkinter as tk
-from tkinter import ttk
 
 from model_library import CHUNK, https_response
-from starter_ui import FONT, MUTED, PANEL, dialog_surface, present_dialog, show_dialog
 
 
 REPOSITORY = "YAKITORIHOSHI/AI-STARTER"
@@ -163,131 +157,3 @@ def install_update(update, path):
     if result.returncode:
         lines = result.stdout.strip().splitlines()
         raise RuntimeError(lines[-1] if lines else "Ubuntu could not install the update.")
-
-
-class UpdatePanel:
-    """Keep release checks and downloads off the Tk event loop."""
-
-    def __init__(self, root, rail, version, can_restart):
-        self.root = root
-        self.version = version
-        self.can_restart = can_restart
-        self.cancel = threading.Event()
-        self.events = SimpleQueue()
-        self.stage = None
-        self.update = None
-        self.installer = None
-        self.installing = None
-        self.applied = False
-
-        panel = ttk.Frame(rail, style="Rail.Card.TFrame", padding=(10, 9))
-        panel.pack(side="bottom", fill="x", padx=14, pady=16)
-        self.button = ttk.Button(panel, text="Check for updates", command=self.check)
-        self.button.pack(fill="x")
-        self.status = tk.Label(panel, text=f"Version {version}", wraplength=158,
-                               justify="left", bg=PANEL, fg=MUTED, font=(FONT, 9))
-        self.status.pack(anchor="w", padx=2, pady=(5, 0))
-        root.protocol("WM_DELETE_WINDOW", self.close_window)
-        root.after(1600, self.auto_check)
-
-    def close_window(self):
-        if self.installing is None:
-            self.root.destroy()
-
-    def auto_check(self):
-        self.check()
-        self.root.after(4 * 60 * 60 * 1000, self.auto_check)
-
-    def check(self):
-        if self.button.instate(["disabled"]) or self.installer:
-            return
-        self.status.configure(text="Checking GitHub…")
-        self.start(self.prepare)
-
-    def prepare(self):
-        self.update = find_update(self.version, self.cancel)
-        if self.update is None:
-            return "current", None
-        if self.stage is None:
-            self.stage = Path(tempfile.mkdtemp(prefix="ai-starter-update-"))
-        self.events.put(("progress", f"Downloading {self.update.version}…"))
-        self.installer = download_update(
-            self.update, self.stage, self.cancel,
-            lambda done, size: self.events.put(("progress", f"Downloading {self.update.version} · {done / size:.0%}")),
-        )
-        return "ready", None
-
-    def apply(self):
-        if not self.can_restart():
-            show_dialog(self.root, "Update ready", "Finish the current model task before restarting.")
-            return
-        if not show_dialog(self.root, "Install AI Starter update",
-                           f"Version {self.update.version} is ready. Saved chats are available after restart.",
-                           action="Install and restart", cancel=True):
-            return
-        dialog, card = dialog_surface(self.root, "Updating AI Starter")
-        self.installing = dialog
-        dialog.protocol("WM_DELETE_WINDOW", lambda: None)
-        tk.Label(card, text=f"Installing version {self.update.version}…", bg=PANEL, fg=MUTED,
-                 font=(FONT, 11)).pack(anchor="w", pady=(8, 12))
-        progress = ttk.Progressbar(card, mode="indeterminate", length=280)
-        progress.pack(fill="x")
-        progress.start(18)
-        present_dialog(dialog, self.root)
-        self.start(self.install)
-
-    def install(self):
-        install_update(self.update, self.installer)
-        return "installed", None
-
-    def start(self, work):
-        self.button.state(["disabled"])
-
-        def run():
-            try:
-                self.events.put(work())
-            except (OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as error:
-                self.events.put(("error", str(error) or "The update was interrupted."))
-
-        threading.Thread(target=run, daemon=True).start()
-        self.root.after(100, self.poll)
-
-    def poll(self):
-        while True:
-            try:
-                event, value = self.events.get_nowait()
-            except Empty:
-                self.root.after(100, self.poll)
-                return
-            if event == "progress":
-                self.status.configure(text=value)
-                continue
-            if event == "installed":
-                self.applied = True
-                self.root.destroy()
-                return
-            if event == "ready":
-                self.status.configure(text=f"Version {self.update.version} ready")
-                self.button.configure(text="Install and restart", command=self.apply)
-            elif event == "current":
-                self.status.configure(text=f"Version {self.version} is up to date")
-            elif self.installing is not None:
-                self.installing.destroy()
-                self.installing = None
-                self.installer.unlink(missing_ok=True)
-                self.installer = None
-                self.status.configure(text="Update installation failed")
-                self.button.configure(text="Check for updates", command=self.check)
-                show_dialog(self.root, "Update failed", value)
-            else:
-                self.status.configure(text=value)
-            self.button.state(["!disabled"])
-            return
-
-    def close(self):
-        self.cancel.set()
-        if self.stage is not None and (not self.applied or os.name != "nt"):
-            shutil.rmtree(self.stage, ignore_errors=True)
-        if self.applied and os.name != "nt":
-            env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
-            subprocess.Popen([sys.executable], env=env, start_new_session=True)

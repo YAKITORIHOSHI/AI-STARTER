@@ -1,265 +1,276 @@
-"""Visual theme and dialogs for the AI Starter desktop app."""
+"""PySide6 surfaces, dialogs, and window controls for AI Starter."""
 
-from io import BytesIO
-import os
-import tkinter as tk
-from tkinter import ttk
+from dataclasses import dataclass
 
-from PIL import Image, ImageColor, ImageDraw, ImageFilter
-
-
-BG = "#10141c"
-RAIL = "#0c1017"
-PANEL = "#171e29"
-FIELD = "#121925"
-BORDER = "#2c374a"
-TEXT = "#edf2fb"
-MUTED = "#a3b0c4"
-ACCENT = "#a8c2ff"
-FOCUS = "#8db1fd"
-SELECTED = "#2a3e60"
-BUBBLE = "#233551"
-CODE_HEADER = "#202b3c"
-ERROR = "#ffb7bd"
-FONT = "Segoe UI" if os.name == "nt" else "Ubuntu Sans"
-MONO = "Consolas" if os.name == "nt" else "Ubuntu Sans Mono"
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QPushButton, QScrollBar,
+    QStyle, QStyleOptionComboBox, QVBoxLayout, QWidget,
+)
 
 
-def ellipsize(value, font, width):
-    if font.measure(value) <= width:
-        return value
-    while value and font.measure(value + "…") > width:
-        value = value[:-1]
-    return value.rstrip() + "…"
+@dataclass(frozen=True)
+class Palette:
+    background: str
+    rail: str
+    panel: str
+    field: str
+    border: str
+    text: str
+    muted: str
+    accent: str
+    bubble: str
+    selected: str
+    error: str
+    danger: str
+    shine: str
 
 
-class StarterTheme:
-    def __init__(self, root):
-        self.root = root
-        self.images = []
-        self.style = style = ttk.Style(root)
-        style.theme_create("starter", parent="clam")
-        style.theme_use("starter")
-        style.configure(".", background=BG, foreground=TEXT, font=(FONT, 11))
-
-        self.button("", PANEL, BORDER, "#232e40", TEXT)
-        self.button("Send.", "#b4ccff", "#b7cbfb", "#ceddff", "#101a2b", shade="#81a6f5")
-        self.button("Quiet.", FIELD, FIELD, "#253146", TEXT, padding=(11, 7))
-        self.button("Inline.", CODE_HEADER, CODE_HEADER, "#364862", TEXT, padding=(7, 3))
-        self.button("Nav.", RAIL, RAIL, PANEL, TEXT, anchor="w")
-        self.button("Active.Nav.", "#1c2b42", "#364e71", "#253a58", ACCENT, anchor="w")
-        self.button("Danger.", "#2a202b", "#503442", "#3d2936", ERROR)
-
-        for name, radius, fill in (
-            ("Card", 16, PANEL), ("Table", 16, PANEL), ("Composer", 18, PANEL),
-            ("Inset", 12, FIELD), ("Bubble", 14, BUBBLE),
-        ):
-            edge = fill if name == "Bubble" else BORDER
-            # Tk tiles the center of each image. Larger tiles keep resizing the panels fast.
-            size = (radius * 2 + 96, radius * 2 + 96)
-            image = self.plate(size, radius, fill, edge)
-            options = (("focus", self.plate(size, radius, fill, FOCUS)),) if name in ("Composer", "Table") else ()
-            style.element_create(f"Starter.{name}", "image", image, *options, border=radius + 1, padding=0,
-                                 width=1, height=1, sticky="nsew")
-            style.layout(f"{name}.TFrame", [(f"Starter.{name}", {"sticky": "nsew"})])
-        style.configure("Rail.Card.TFrame", background=RAIL)
-        style.configure("Inset.TFrame", background=PANEL)
-
-        self.switch("Panel.", PANEL)
-        self.configure_dropdowns()
-        self.configure_table()
-        self.configure_tracks()
-
-    def model_highlight(self):
-        image = Image.new("RGBA", (620, 156), PANEL)
-        light = Image.new("RGBA", image.size)
-        draw = ImageDraw.Draw(light)
-        draw.ellipse((90, 27, 540, 137), fill="#487cd777")
-        draw.line(((116, 103), (240, 103), (295, 49), (493, 49)), width=11, fill="#7babff88", joint="curve")
-        image = Image.alpha_composite(image, light.filter(ImageFilter.GaussianBlur(24)))
-        draw = ImageDraw.Draw(image)
-        draw.line(((126, 102), (237, 102), (292, 47), (494, 47)), fill="#415d86", width=2, joint="curve")
-        draw.line(((197, 118), (264, 118), (310, 73), (526, 73)), fill="#344b6c", width=2, joint="curve")
-        for x, y in ((126, 102), (494, 47), (197, 118), (526, 73)):
-            draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill="#6688b9")
-        return self.photo(image, (310, 78))
-
-    def photo(self, image, size):
-        buffer = BytesIO()
-        image.resize(size, Image.Resampling.LANCZOS).save(buffer, format="PNG")
-        photo = tk.PhotoImage(data=buffer.getvalue(), master=self.root)
-        self.images.append(photo)
-        return photo
-
-    def plate(self, size, radius, fill, edge=None, shade=None):
-        width, height = size
-        image = Image.new("RGBA", (width * 3, height * 3), fill)
-        box = (1, 1, width * 3 - 2, height * 3 - 2)
-        if shade:
-            top, bottom = ImageColor.getrgb(fill), ImageColor.getrgb(shade)
-            draw = ImageDraw.Draw(image)
-            for y in range(3 * height):
-                color = tuple(int(a + (b - a) * y / (3 * height - 1)) for a, b in zip(top, bottom))
-                draw.line((0, y, width * 3, y), fill=color)
-        mask = Image.new("L", image.size)
-        ImageDraw.Draw(mask).rounded_rectangle(box, radius=radius * 3, fill=255)
-        image.putalpha(mask)
-        if edge:
-            ImageDraw.Draw(image).rounded_rectangle(box, radius=radius * 3, outline=edge, width=3)
-        return self.photo(image, size)
-
-    def button(self, prefix, fill, edge, hover, ink, shade=None, anchor="center", padding=(15, 10)):
-        style = self.style
-        name = prefix + "TButton"
-        element = "Starter." + prefix + "button"
-        small = prefix == "Inline."
-        size, radius = ((28, 24), 8) if small else ((38, 38), 11)
-        style.element_create(
-            element, "image", self.plate(size, radius, fill, edge, shade),
-            ("disabled", self.plate(size, radius, fill, edge) if prefix == "Active.Nav."
-             else self.plate(size, radius, "#191f2a", "#272f3d")),
-            ("pressed", self.plate(size, radius, edge, edge)),
-            ("focus", self.plate(size, radius, fill, FOCUS, shade)),
-            ("active", self.plate(size, radius, hover, edge)),
-            border=radius + 1, padding=0, sticky="nsew",
-        )
-        style.layout(name, [(element, {"sticky": "nsew", "children": [
-            ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]}),
-        ]})])
-        style.configure(name, background=RAIL if "Nav" in prefix else PANEL,
-                        foreground=ink, anchor=anchor, padding=padding, font=(FONT, 10 if small else 11, "bold"))
-        style.map(name, foreground=[("disabled", MUTED if prefix == "Active.Nav." else "#7b899e")])
-
-    def switch(self, prefix, background):
-        size = (43, 26)
-
-        def indicator(selected, disabled=False, focused=False):
-            image = Image.new("RGBA", (129, 78))
-            draw = ImageDraw.Draw(image)
-            draw.rounded_rectangle((1, 4, 111, 70), radius=33,
-                                   fill=("#4f72b2" if disabled else "#7fa6f5") if selected else FIELD,
-                                   outline=FOCUS if focused else ("#738fbc" if selected else "#596985"), width=3)
-            offset = 52 if selected else 6
-            draw.ellipse((offset, 11, offset + 52, 63),
-                         fill="#dce8ff" if selected else ("#69788e" if disabled else "#a4b3ca"))
-            return self.photo(image, size)
-
-        element = "Starter." + prefix + "switch"
-        self.style.element_create(
-            element, "image", indicator(False),
-            ("disabled", "selected", indicator(True, disabled=True)),
-            ("disabled", indicator(False, disabled=True)),
-            ("focus", "selected", indicator(True, focused=True)),
-            ("focus", indicator(False, focused=True)), ("selected", indicator(True)),
-        )
-        name = prefix + "TCheckbutton"
-        self.style.layout(name, [("Checkbutton.padding", {"sticky": "nsew", "children": [
-            (element, {"side": "left", "sticky": "w"}),
-            ("Checkbutton.label", {"side": "left", "sticky": "w"}),
-        ]})])
-        self.style.configure(name, padding=(2, 3), background=background, foreground=TEXT, font=(FONT, 10))
-        self.style.map(name, foreground=[("disabled", "#7b899e"), ("focus", ACCENT), ("active", ACCENT)])
-
-    def configure_dropdowns(self):
-        style = self.style
-        size = (30, 31)
-        style.element_create("Starter.field", "image", self.plate(size, 9, FIELD, BORDER),
-                             ("focus", self.plate(size, 9, FIELD, FOCUS)), border=10, padding=0, sticky="nsew")
-        image = Image.new("RGBA", (60, 48))
-        ImageDraw.Draw(image).line([(14, 19), (30, 34), (46, 19)], fill=ACCENT, width=4, joint="curve")
-        style.element_create("Starter.downarrow", "image", self.photo(image, (20, 16)))
-        for role, content in (("Combobox", "textarea"), ("Menubutton", "label")):
-            style.layout("T" + role, [("Starter.field", {"sticky": "nsew", "children": [
-                (role + ".padding", {"sticky": "nsew", "children": [
-                    ("Starter.downarrow", {"side": "right", "sticky": "e"}),
-                    (role + "." + content, {"sticky": "nsew"}),
-                ]}),
-            ]})])
-            style.configure("T" + role, padding=(11, 7), background=PANEL if role == "Combobox" else BG,
-                            fieldbackground=FIELD,
-                            foreground=TEXT, font=(FONT, 10))
-            style.map("T" + role, fieldbackground=[("disabled", FIELD), ("readonly", FIELD)],
-                      foreground=[("disabled", "#7b899e")])
-        for key, value in {
-            "background": FIELD, "foreground": TEXT, "selectBackground": SELECTED, "selectForeground": TEXT,
-            "font": (FONT, 10), "relief": "flat", "borderWidth": 0,
-        }.items():
-            self.root.option_add("*TCombobox*Listbox." + key, value)
-
-    def configure_table(self):
-        style = self.style
-        style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
-                        font=(FONT, 11), rowheight=50, borderwidth=0, relief="flat")
-        style.layout("Treeview", [("Treeview.treearea", {"sticky": "nsew"})])
-        style.layout("Treeview.Heading", [("Treeheading.padding", {"sticky": "nsew", "children": [
-            ("Treeheading.text", {"sticky": "nsew"}),
-        ]})])
-        style.configure("Treeview.Heading", foreground=MUTED, font=(FONT, 10, "bold"), padding=(14, 8))
-        style.map("Treeview", background=[("selected", SELECTED)], foreground=[("selected", TEXT)])
-        style.configure("History.Treeview", background=RAIL, fieldbackground=RAIL, rowheight=27,
-                        font=(FONT, 10), borderwidth=0, indent=10)
-
-    def configure_tracks(self):
-        style = self.style
-        style.element_create("Vertical.Scrollbar.trough", "image", self.plate((8, 18), 4, FIELD), border=4)
-        style.element_create("Vertical.Scrollbar.thumb", "image", self.plate((8, 22), 4, "#43526b"),
-                             ("active", self.plate((8, 22), 4, "#637796")), border=4)
-        style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
-            ("Vertical.Scrollbar.thumb", {"sticky": "nsew"}),
-        ]})])
-        style.element_create("Horizontal.Progressbar.trough", "image", self.plate((68, 8), 4, FIELD),
-                             border=(4, 3), padding=0, width=1)
-        style.element_create("Horizontal.Progressbar.pbar", "image", self.plate((18, 8), 4, FOCUS),
-                             border=(4, 3), padding=0)
-        style.configure("Horizontal.TProgressbar", background=PANEL)
-        style.configure("Header.Horizontal.TProgressbar", background=BG)
-        style.configure("Reading.Vertical.TScrollbar", background=BG)
+DARK = Palette('#100d0c', '#181311', '#251c18', '#1a1412', '#654334', '#fff6ef', '#d0b6a8',
+               '#ffae78', '#42251c', '#603324', '#ff9c90', '#471f1d', '#382a23')
+LIGHT = Palette('#f9f3ef', '#f1e7de', '#fff9f5', '#fbf0e7', '#caa994', '#2e201a', '#665248',
+                '#8f4019', '#fae4d2', '#f1c7a5', '#962d22', '#fae0db', '#ffffff')
 
 
-def dialog_surface(parent, title):
-    window = tk.Toplevel(parent, bg=BG)
-    window.withdraw()
-    window.title(title)
-    window.transient(parent)
-    window.resizable(False, False)
-    card = ttk.Frame(window, style="Card.TFrame", padding=22)
-    card.pack(fill="both", expand=True, padx=10, pady=10)
-    tk.Label(card, text=title, bg=PANEL, fg=TEXT, font=(FONT, 17, "bold")).pack(anchor="w")
-    return window, card
+def stylesheet(p):
+    return f"""
+    QWidget {{ color: {p.text}; font-size: 14px; }}
+    #shell, #conversation {{ background: {p.background}; }}
+    #titleBar, #composer, #modelCard, #dialogCard, #activity {{
+        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p.shine}, stop:0.36 {p.panel}, stop:1 {p.panel});
+        border: 1px solid {p.border}; border-radius: 17px;
+    }}
+    #sidebar {{ background: {p.rail}; border: 1px solid {p.border}; border-radius: 18px; }}
+    #titleBar {{ border-radius: 14px; }}
+    #activity {{ border-radius: 13px; }}
+    #prompt {{ background: {p.bubble}; border: 1px solid {p.border}; border-radius: 17px; }}
+    #heading {{ font-size: 23px; font-weight: 700; }}
+    #section {{ font-size: 15px; font-weight: 700; }}
+    QLabel {{ background: transparent; }}
+    #secondary {{ color: {p.muted}; font-size: 12px; }}
+    #error {{ color: {p.error}; }}
+    #workspace {{ color: {p.accent}; font-size: 12px; }}
+    #sectionRule {{ background: {p.border}; min-height: 1px; max-height: 1px; }}
+    QPushButton, QToolButton, QComboBox {{
+        border: 1px solid {p.border}; border-radius: 12px; padding: 6px 12px;
+        background: {p.field}; font-weight: 600;
+    }}
+    QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background: {p.bubble}; }}
+    QComboBox {{ padding-left: 10px; padding-right: 5px; }}
+    QComboBox::drop-down {{ subcontrol-origin: border; subcontrol-position: top right; width: 25px;
+        border: none; background: transparent; }}
+    QComboBox::down-arrow {{ image: none; width: 0px; height: 0px; }}
+    QPushButton:pressed, QToolButton:pressed {{ background: {p.selected}; }}
+    QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {p.accent}; }}
+    QPushButton:disabled, QToolButton:disabled, QComboBox:disabled {{ color: {p.muted}; background: {p.panel}; }}
+    #primary {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffc295, stop:1 #ff873e);
+        color: #2b1408; border-color: #ffbb8c; }}
+    #primary:hover {{ background: #ffb07a; }}
+    #danger {{ color: {p.error}; background: {p.danger}; }}
+    #nav {{ text-align: left; background: transparent; border-color: transparent; padding: 7px 10px; }}
+    #nav:hover, #nav:focus {{ border-color: {p.border}; background: {p.panel}; }}
+    #chromeButton, #messageActions, #compact {{ padding: 2px 8px; border-radius: 9px; }}
+    #messageActions {{ font-size: 16px; padding: 0px 6px; }}
+    #messageActions::menu-indicator {{ image: none; width: 0px; }}
+    QComboBox QAbstractItemView, QMenu {{ background: {p.panel}; border: 1px solid {p.border};
+        padding: 4px; selection-background-color: {p.selected}; }}
+    QComboBox QAbstractItemView {{ outline: none; }}
+    QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 3px 7px; border-radius: 6px; }}
+    QMenu::item {{ padding: 6px 16px; border-radius: 6px; }}
+    QMenu::item:selected {{ background: {p.selected}; }}
+    QMenu::item:disabled {{ color: {p.muted}; }}
+    QPlainTextEdit, QTextEdit, QTextBrowser, QLineEdit {{ border: none; background: transparent;
+        selection-background-color: {p.selected}; selection-color: {p.text}; }}
+    QLineEdit, #settingsEditor {{ background: {p.field}; border: 1px solid {p.border}; border-radius: 9px; padding: 6px; }}
+    QTreeWidget, QScrollArea {{ background: transparent; border: none; outline: none; }}
+    QTreeWidget::item {{ padding: 4px; height: 24px; border-radius: 8px; }}
+    QTreeWidget::item:hover {{ background: {p.panel}; }}
+    QTreeWidget::item:selected {{ background: {p.selected}; color: {p.text}; }}
+    #workspaceTree::branch:selected {{ background: {p.rail}; }}
+    #modelList::item {{ border-radius: 0px; }}
+    QHeaderView::section {{ background: {p.panel}; color: {p.muted}; border: none; padding: 8px; }}
+    QScrollBar {{ background: transparent; border: none; }}
+    QScrollBar:vertical {{ width: 11px; }}
+    QScrollBar:horizontal {{ height: 10px; }}
+    QScrollBar::handle {{ background: {p.border}; border: 2px solid transparent; border-radius: 5px; min-height: 20px; }}
+    QScrollBar[hoverReveal="true"]::handle {{ background: transparent; }}
+    QScrollBar[hoverReveal="true"][hovered="true"]::handle {{ background: {p.border}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+    QProgressBar {{ background: {p.field}; border: none; border-radius: 4px; }}
+    QProgressBar::chunk {{ background: #ff873e; border-radius: 4px; }}
+    """
 
 
-def present_dialog(window, parent):
-    window.update_idletasks()
-    x = parent.winfo_rootx() + (parent.winfo_width() - window.winfo_reqwidth()) // 2
-    y = parent.winfo_rooty() + (parent.winfo_height() - window.winfo_reqheight()) // 2
-    window.geometry(f"+{max(0, x)}+{max(0, y)}")
-    window.deiconify()
-    window.wait_visibility()
-    window.grab_set()
+def label(text='', name=None):
+    item = QLabel(text)
+    item.setTextFormat(Qt.TextFormat.PlainText)
+    if name:
+        item.setObjectName(name)
+    return item
 
 
-def show_dialog(parent, title, message, action="Close", cancel=False, destructive=False):
-    window, card = dialog_surface(parent, title)
-    confirmed = False
+def button(text, callback, name=None):
+    item = QPushButton(text)
+    if name:
+        item.setObjectName(name)
+    item.clicked.connect(callback)
+    return item
 
-    def accept():
-        nonlocal confirmed
-        confirmed = True
-        window.destroy()
 
-    tk.Label(card, text=message, bg=PANEL, fg=MUTED, font=(FONT, 11), justify="left",
-             wraplength=410).pack(anchor="w", pady=(9, 21))
-    buttons = tk.Frame(card, bg=PANEL)
-    buttons.pack(fill="x")
-    primary = ttk.Button(buttons, text=action, style="Danger.TButton" if destructive else "Send.TButton",
-                         command=accept)
-    primary.pack(side="right")
-    close = ttk.Button(buttons, text="Cancel", command=window.destroy) if cancel else primary
-    if cancel:
-        close.pack(side="right", padx=(0, 8))
-    window.bind("<Escape>", lambda _: window.destroy())
-    window.bind("<Return>", lambda event: event.widget.invoke() if isinstance(event.widget, ttk.Button) else None)
-    present_dialog(window, parent)
-    close.focus_set()
-    parent.wait_window(window)
-    return confirmed
+def appearance_icon(to_light, color):
+    pixmap = QPixmap(48, 48)
+    pixmap.setDevicePixelRatio(3)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(color), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    if to_light:
+        painter.drawEllipse(QRectF(4.8, 4.8, 6.4, 6.4))
+        painter.translate(8, 8)
+        for _ in range(8):
+            painter.drawLine(QPointF(0, -5.5), QPointF(0, -7))
+            painter.rotate(45)
+    else:
+        moon = QPainterPath(QPointF(14, 9.8))
+        moon.cubicTo(9.4, 10.8, 6, 7, 7, 2)
+        moon.cubicTo(3.6, 2.9, 1.7, 5.9, 2.8, 9.8)
+        moon.cubicTo(4.6, 14.8, 11.1, 15.1, 14, 9.8)
+        moon.closeSubpath()
+        painter.drawPath(moon)
+    painter.end()
+    return QIcon(pixmap)
+
+
+class Dropdown(QComboBox):
+    def __init__(self):
+        super().__init__()
+        self.setView(QListView())
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                            QStyle.SubControl.SC_ComboBoxArrow, self)
+        x, y = arrow.center().x(), arrow.center().y()
+        chevron = QPainterPath(QPointF(x - 4, y - 1.5))
+        chevron.lineTo(x, y + 2)
+        chevron.lineTo(x + 4, y - 1.5)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink = option.palette.color(QPalette.ColorRole.ButtonText)
+        painter.setPen(QPen(ink, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(chevron)
+        painter.end()
+
+
+class HoverBar(QScrollBar):
+    def __init__(self, parent):
+        super().__init__(Qt.Orientation.Vertical, parent)
+        self.setProperty('hoverReveal', True)
+
+    def update_hover(self, active):
+        self.setProperty('hovered', active)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def enterEvent(self, event):
+        self.update_hover(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if not self.isSliderDown():
+            self.update_hover(False)
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.update_hover(self.underMouse())
+
+
+class TitleBar(QFrame):
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            window = self.window()
+            if not window.isMaximized() and window.windowHandle().startSystemMove():
+                return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            window = self.window()
+            window.showNormal() if window.isMaximized() else window.showMaximized()
+
+
+class ResizeEdge(QWidget):
+    def __init__(self, parent, edges, cursor):
+        super().__init__(parent)
+        self.edges = edges
+        self.setCursor(cursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.window().windowHandle().startSystemResize(self.edges):
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+
+class CardDialog(QDialog):
+    def __init__(self, parent, title):
+        super().__init__(parent, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setWindowTitle(title)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setModal(True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QFrame()
+        card.setObjectName('dialogCard')
+        outer.addWidget(card)
+        self.body = QVBoxLayout(card)
+        self.body.setContentsMargins(24, 19, 24, 20)
+        self.body.setSpacing(11)
+        self.body.addWidget(label(title, 'heading'))
+
+    def message(self, text):
+        text_label = label(text, 'secondary')
+        text_label.setWordWrap(True)
+        text_label.setMaximumWidth(455)
+        text_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.body.addWidget(text_label)
+
+    def actions(self, text, *, cancel=False, danger=False):
+        row = QHBoxLayout()
+        row.addStretch()
+        if cancel:
+            cancel_button = button('Cancel', self.reject)
+            row.addWidget(cancel_button)
+            cancel_button.setDefault(True)
+            cancel_button.setFocus()
+        action = button(text, self.accept, 'danger' if danger else 'primary')
+        row.addWidget(action)
+        if not cancel:
+            action.setDefault(True)
+        self.body.addLayout(row)
+
+
+def show_dialog(parent, title, message, action='Close', cancel=False, destructive=False):
+    dialog = CardDialog(parent, title)
+    dialog.message(message)
+    dialog.actions(action, cancel=cancel, danger=destructive)
+    return dialog.exec() == QDialog.DialogCode.Accepted
+
+
+def ask_text(parent, title, name, initial='', action='Save'):
+    dialog = CardDialog(parent, title)
+    dialog.body.addWidget(label(name, 'secondary'))
+    field = QLineEdit(initial)
+    field.setMinimumWidth(300)
+    dialog.body.addWidget(field)
+    dialog.actions(action, cancel=True)
+    field.setFocus()
+    field.selectAll()
+    field.returnPressed.connect(dialog.accept)
+    return field.text().strip() if dialog.exec() == QDialog.DialogCode.Accepted else None

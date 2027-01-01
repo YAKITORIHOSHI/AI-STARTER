@@ -96,10 +96,11 @@ def remember_setting(settings, key, value):
     settings.parent.mkdir(parents=True, exist_ok=True)
     with download_lock(settings.with_suffix(".lock"), "Settings are being saved in another window. Try again."):
         data = read_settings(settings)
-        data[key] = value
+        data[key] = value(data.get(key)) if callable(value) else value
         staging = settings.with_suffix(".tmp")
         staging.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
         staging.replace(settings)
+        return data[key]
 
 
 def remember_loaded_model(settings, path, use_gpu):

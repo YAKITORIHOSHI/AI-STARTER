@@ -6,4 +6,4 @@ Exec=ai-starter
 Icon=ai-starter
 Terminal=false
 Categories=Utility;
-StartupWMClass=Aistarter
+StartupWMClass=AI-Starter

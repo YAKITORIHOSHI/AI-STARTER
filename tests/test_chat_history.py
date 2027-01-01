@@ -4,10 +4,26 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from chat_history import chat_groups, delete_chat, list_chats, load_chat, new_chat, save_chat
+from chat_history import chat_groups, delete_chat, fork_before_prompt, list_chats, load_chat, new_chat, save_chat
 
 
 class ChatHistoryTest(unittest.TestCase):
+    def test_restore_branch_rebuilds_context_from_the_prefix(self):
+        chat = new_chat()
+        chat["messages"] = [
+            {"role": "user", "content": "Earlier prompt"},
+            {"role": "assistant", "content": "Earlier answer", "status": "done"},
+            {"role": "user", "content": "Try a second approach"},
+            {"role": "assistant", "content": "Later answer", "status": "done"},
+        ]
+        chat["context"] = {"summary": "Summary includes later information", "turns": []}
+        branch = fork_before_prompt(chat, 2)
+        self.assertNotEqual(branch["id"], chat["id"])
+        self.assertEqual(branch["context"], {"summary": "", "turns": [("Earlier prompt", "Earlier answer")]})
+        branch["messages"][0]["content"] = "Changed in branch"
+        self.assertEqual(chat["messages"][0]["content"], "Earlier prompt")
+        self.assertEqual(chat["messages"][-1]["content"], "Later answer")
+
     def test_round_trip_uses_a_separate_context_and_skips_unreadable_files(self):
         with TemporaryDirectory() as folder:
             history = Path(folder) / "history"

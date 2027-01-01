@@ -1,7 +1,5 @@
 """Read public web pages and extract their text in an isolated Playwright browser."""
 
-import base64
-import binascii
 from dataclasses import dataclass
 import html
 from html.parser import HTMLParser
@@ -16,7 +14,7 @@ import socket
 import ssl
 import subprocess
 import time
-from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from chat_routing import clean_query, topic_words
 
@@ -30,6 +28,7 @@ WEB_AVAILABLE = sync_playwright is not None
 MAX_BYTES = 2_000_000
 MAX_PAGES = 3
 READ_ERRORS = (OSError, http.client.HTTPException, RuntimeError, ValueError) + ((PlaywrightError,) if WEB_AVAILABLE else ())
+PART_NUMBER = re.compile(r"\b[a-z]+\d+[a-z0-9]*(?:-[a-z0-9]+)+-[a-z]?\d+[a-z0-9]*\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -37,6 +36,7 @@ class WebPage:
     url: str
     title: str
     text: str
+    links: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,16 @@ class SearchHit:
     url: str
     title: str = ""
     snippet: str = ""
+
+
+class UnverifiedSearch(RuntimeError):
+    def __init__(self, topic, related):
+        super().__init__(f"The search did not verify any relevant pages for {topic}.")
+        self.related = tuple(related)
+
+
+def part_numbers(topic):
+    return list({part.casefold(): part for part in PART_NUMBER.findall(topic)}.values())
 
 
 def message_urls(message):
@@ -160,17 +170,24 @@ def load_page(page, url, user_agent, deadline, cancel):
 class StaticPageText(HTMLParser):
     """Extract readable text when a sandboxed browser cannot start."""
 
-    blocks = frozenset("address article blockquote br div h1 h2 h3 h4 h5 h6 li main p pre section td tr".split())
+    blocks = frozenset("address article blockquote br div h1 h2 h3 h4 h5 h6 li main p pre section tr".split())
     hidden = frozenset("footer nav noscript script style template".split())
 
-    def __init__(self):
+    def __init__(self, collect_links=False):
         super().__init__()
         self.text, self.main, self.title = [], [], []
         self.skipped = []
         self.regions = []
         self.in_title = False
+        self.links = []
+        self.collect_links = collect_links
+        self.href = None
+        self.anchor = []
 
     def handle_starttag(self, tag, attrs):
+        if self.collect_links and tag == "a" and len(self.links) < 180:
+            self.href = dict(attrs).get("href")
+            self.anchor = []
         if tag in self.hidden:
             self.skipped.append(tag)
         elif not self.skipped:
@@ -178,10 +195,17 @@ class StaticPageText(HTMLParser):
                 self.in_title = True
             elif tag in ("main", "article"):
                 self.regions.append(tag)
-            if tag in self.blocks:
+            if tag in ("h1", "h2", "h3", "h4"):
+                self.handle_data("\n" + "#" * int(tag[1]) + " ")
+            elif tag in ("td", "th"):
+                self.handle_data(" | ")
+            elif tag in self.blocks:
                 self.handle_data("\n")
 
     def handle_endtag(self, tag):
+        if tag == "a" and self.href:
+            self.links.append((self.href, "".join(self.anchor)))
+            self.href = None
         if self.skipped:
             if self.skipped[-1] == tag:
                 self.skipped.pop()
@@ -194,6 +218,8 @@ class StaticPageText(HTMLParser):
                 self.regions.pop()
 
     def handle_data(self, data):
+        if self.href:
+            self.anchor.append(data)
         if self.skipped:
             return
         if self.in_title:
@@ -204,26 +230,46 @@ class StaticPageText(HTMLParser):
                 self.main.append(data)
 
 
-def read_page(page, url, user_agent, deadline, cancel):
+def read_page(page, url, user_agent, deadline, cancel, *, collect_links=False):
+    links = ()
     if page is not None:
         url = load_page(page, url, user_agent, deadline, cancel)
         reader = page.locator("main, article, [role=main]").first
-        text = (reader if reader.count() else page.locator("body")).inner_text(timeout=5000).strip()
         title = page.title()
         if not title.strip():
             heading = page.locator("h1").first
             title = heading.inner_text(timeout=1000) if heading.count() else ""
+        if collect_links:
+            links = tuple((href, label) for href, label in page.locator("a[href]").evaluate_all(
+                "nodes => nodes.slice(0, 180).map(a => [a.getAttribute('href'), a.textContent])"
+            ))
+        text = (reader if reader.count() else page.locator("body")).evaluate(
+            r"""node => {
+                for (const heading of node.querySelectorAll('h1, h2, h3, h4')) {
+                    heading.prepend('#'.repeat(Number(heading.tagName[1])) + ' ');
+                }
+                for (const table of node.querySelectorAll('table')) {
+                    const rows = Array.from(table.rows, row => Array.from(row.cells,
+                        cell => cell.innerText.replace(/\s+/g, ' ').trim()).join(' | '));
+                    const block = document.createElement('pre');
+                    block.textContent = rows.join('\n\n');
+                    table.replaceWith(block);
+                }
+                return node.innerText;
+            }""", timeout=min(5000, time_left(deadline, cancel) * 1000)
+        ).strip()
     else:
         url, markup = fetch_document(url, user_agent, deadline, cancel)
-        parsed = StaticPageText()
+        parsed = StaticPageText(collect_links)
         parsed.feed(markup)
         parsed.close()
         title = "".join(parsed.title)
         text = "".join(parsed.main).strip() or "".join(parsed.text).strip()
         text = re.sub(r"\n[ \t]*(?:\n[ \t]*)+", "\n\n", text)
+        links = tuple(parsed.links)
     if not text:
         raise ValueError("The page did not contain readable text.")
-    return WebPage(url, " ".join(title.split())[:160] or urlsplit(url).hostname, text[:40000])
+    return WebPage(url, " ".join(title.split())[:160] or urlsplit(url).hostname, text[:40000], links)
 
 
 def wigolo_results(query, domain, deadline, cancel):
@@ -237,7 +283,7 @@ def wigolo_results(query, domain, deadline, cancel):
     command = [executable, "search", query, "--search-depth=fast", "--read=0", "--max-results=8", "--json"]
     if domain:
         command.append(f"--include-domains={domain}")
-    stop_at = min(deadline, time.monotonic() + 9)
+    stop_at = min(deadline, time.monotonic() + 4)
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
@@ -264,43 +310,38 @@ def wigolo_results(query, domain, deadline, cancel):
     ]
 
 
-def search_results(page, query, domain, user_agent, deadline, cancel):
+def search_results(query, domain, user_agent, deadline, cancel, *, subject):
     try:
         results = wigolo_results(query, domain, deadline, cancel)
     except InterruptedError:
         raise
     except (OSError, ValueError):
         results = []
-    if results or page is None:
+    if any(topic_match(subject, hit.title, hit.url, hit.snippet) for hit in results):
         return results
     if domain:
         query += f" site:{domain}"
-    url = "https://www.bing.com/search?" + urlencode({"q": query, "adlt": "strict"})
-    url = load_page(page, url, user_agent, deadline, cancel)
-    links = page.locator("#b_results .b_algo").evaluate_all(
-        """(rows) => rows.slice(0, 8).map(row => {
-            const link = row.querySelector('h2 a');
-            return [link?.getAttribute('href'), link?.textContent || '', row.querySelector('p')?.textContent || ''];
-        })"""
-    )
-    results = []
-    for link, title, snippet in links:
-        if not link:
-            continue
-        target = urljoin(url, link)
-        parts = urlsplit(target)
-        if parts.hostname == "www.bing.com" and parts.path == "/ck/a":
-            encoded = parse_qs(parts.query).get("u", [""])[0]
-            if not encoded.startswith("a1"):
-                continue
-            encoded = encoded[2:]
-            try:
-                target = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8")
-            except (binascii.Error, UnicodeDecodeError):
-                continue
-        if urlsplit(target).scheme in ("http", "https"):
-            results.append(SearchHit(target, title, snippet))
-    return results
+    url = "https://search.yahoo.co.jp/search?" + urlencode({"p": query, "ei": "UTF-8"})
+    try:
+        _, markup = fetch_document(url, user_agent, deadline, cancel)
+    except InterruptedError:
+        raise
+    except READ_ERRORS:
+        return results
+    parsed = StaticPageText(collect_links=True)
+    parsed.feed(markup)
+    parsed.close()
+    fallback = {}
+    for href, label in parsed.links:
+        title = " ".join(label.split())
+        if title and href.startswith(("https://", "http://")):
+            fallback.setdefault(href, SearchHit(href, title[:240]))
+    return [*fallback.values(), *results]
+
+
+def identifier_match(identifier, heading):
+    pattern = r"[-_\s]?".join(re.escape(part) for part in identifier.split("-"))
+    return bool(re.search(rf"\b{pattern}\b", heading, re.IGNORECASE))
 
 
 def topic_match(topic, title, url, evidence):
@@ -309,12 +350,15 @@ def topic_match(topic, title, url, evidence):
     except ValueError:
         return False
     host = (parts.hostname or "").removeprefix("www.")
-    if host in ("bing.com", "google.com", "search.google", "duckduckgo.com", "search.yahoo.com", "baidu.com"):
+    if host in ("bing.com", "google.com", "search.google", "duckduckgo.com", "search.yahoo.com", "search.yahoo.co.jp", "baidu.com"):
         return False
     terms = topic_words(topic)
     if not terms:
         return False
     heading = f"{title} {parts.hostname} {parts.path}"
+    identifiers = part_numbers(topic)
+    if identifiers:
+        return any(identifier_match(part, heading) for part in identifiers)
     variants = re.findall(r"\b([a-z]+\d+[a-z0-9]*)-([a-z]\d+)\b", topic.casefold())
     if variants and not any(re.search(rf"\b{family}[-_ ]?{variant}\b", heading, re.IGNORECASE)
                             for family, variant in variants):
@@ -341,17 +385,29 @@ def verified_pages(page, cancel, deadline, urls, query, topic, domain, links):
     errors = []
     visited = set()
 
-    def read_urls(links_to_read):
+    def read_urls(links_to_read, subject, limit, *, discover=0, match=topic_match, until=deadline):
         for url in links_to_read:
-            if cancel.is_set() or len(pages) == MAX_PAGES or time.monotonic() >= deadline:
+            if cancel.is_set() or len(pages) >= limit or time.monotonic() >= until:
                 break
             try:
-                key = canonical_url(url)
+                key = (subject, canonical_url(url))
                 if key in visited:
                     continue
                 visited.add(key)
-                found = read_page(page, url, user_agent, deadline, cancel)
-                if not urls and not topic_match(topic, found.title, found.url, found.text):
+                found = read_page(page, url, user_agent, until, cancel, collect_links=bool(discover))
+                if not urls and not match(subject, found.title, found.url, found.text):
+                    if discover:
+                        host = urlsplit(found.url).hostname
+                        family = subject.rsplit("-", 1)[0]
+                        related = {}
+                        for href, label in found.links:
+                            target = urljoin(found.url, href)
+                            if urlsplit(target).hostname != host or canonical_url(target) == key[1]:
+                                continue
+                            exact = topic_match(subject, label, target, "")
+                            if exact or topic_match(family, label, target, ""):
+                                related[canonical_url(target)] = int(not exact)
+                        read_urls(sorted(related, key=related.get)[:2], subject, limit, discover=discover - 1, until=until)
                     continue
                 if all(canonical_url(item.url) != canonical_url(found.url) for item in pages):
                     pages.append(found)
@@ -361,21 +417,51 @@ def verified_pages(page, cancel, deadline, urls, query, topic, domain, links):
                 errors.append(str(error))
 
     if urls:
-        read_urls(urls)
+        read_urls(urls, topic, MAX_PAGES)
     else:
-        attempts = dict.fromkeys(((query, domain), (clean_query(topic), "")))
-        for index, (phrase, scope) in enumerate(attempts):
-            if len(pages) >= 2 or not phrase or time.monotonic() >= deadline:
+        parts = part_numbers(topic)
+        comparison = len(parts) > 1
+        family = parts[0].rsplit("-", 1)[0] if len(parts) == 1 else ""
+        # Exact part-number searches leave time to check the product family for related documents.
+        exact_deadline = deadline - 12 if family else deadline
+        attempts = [(part.replace("-", " "), domain, part) for part in parts[:MAX_PAGES]]
+        if not comparison:
+            subject = parts[0] if parts else topic
+            if parts:
+                attempts.insert(0, (f'"{subject}"', domain, subject))
+            attempts.extend(((query, domain, subject), (clean_query(topic), "", subject)))
+        for index, (phrase, scope, subject) in enumerate(dict.fromkeys(attempts)):
+            if (cancel.is_set() or len(pages) >= (MAX_PAGES if comparison else 2)
+                    or not phrase or time.monotonic() >= exact_deadline):
                 break
             try:
-                hits = search_results(page, phrase, scope, user_agent, deadline, cancel)
+                hits = search_results(phrase, scope, user_agent, exact_deadline, cancel, subject=subject)
             except InterruptedError:
                 raise
             except READ_ERRORS as error:
                 errors.append(str(error))
                 hits = []
-            matching = [hit.url for hit in hits if topic_match(topic, hit.title, hit.url, hit.snippet)]
-            read_urls([*links, *matching] if index == 0 else matching)
+            matching = [hit.url for hit in hits if topic_match(subject, hit.title, hit.url, hit.snippet)]
+            discover = 2 if comparison and not matching else 0
+            if discover:
+                prefix = subject.split("-", 1)[0].casefold()
+                matching = [hit.url for hit in hits if prefix in topic_words(f"{hit.title} {hit.url}")][:2]
+            read_urls([*links, *matching] if index == 0 else matching, subject,
+                      len(pages) + 1 if comparison else MAX_PAGES, discover=discover, until=exact_deadline)
+        if not pages and family and time.monotonic() < deadline and not cancel.is_set():
+            hits = search_results(family, domain, user_agent, deadline, cancel, subject=family)
+
+            def matches_family(subject, title, url, _evidence):
+                try:
+                    path = urlsplit(url).path
+                except ValueError:
+                    return False
+                return identifier_match(subject, f"{title} {path}")
+
+            related = (hit.url for hit in hits if matches_family(family, hit.title, hit.url, ""))
+            read_urls(related, family, 2, match=matches_family)
+            if pages and not cancel.is_set():
+                raise UnverifiedSearch(topic, pages)
     if cancel.is_set():
         raise InterruptedError
     if not pages:

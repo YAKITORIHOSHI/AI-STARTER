@@ -1,8 +1,8 @@
 # AI Starter
 
-AI Starter is a desktop chat app for local GGUF models. It saves conversations locally and supports Markdown replies, queued messages, file attachments, automatic web research, and workspace skills and agents.
+AI Starter is a PySide6 desktop chat app for local GGUF models. It saves conversations locally and supports Markdown replies, queued messages, file attachments, automatic web research, and workspace skills and agents.
 
-![AI Starter showing grouped chat history, a right-aligned user message, and a Qwen reply with copy controls](assets/chat-preview.png)
+![AI Starter's dark glass chat view with Pinned, Projects, and Recents, plus web sources below a Markdown reply](assets/chat-preview.png)
 
 ## Install
 
@@ -16,22 +16,24 @@ Both packages include the app, a local inference engine, and the browsing tools.
 ## Start a conversation
 
 1. Open **Model library**, choose a model, and select **Download and load**. **Qwen2.5 Coder 7B Q4_K_M** uses about 4.4 GiB of disk space and fits on GPUs with 8 GB of VRAM in typical use. Use **+ Add GGUF** for a model you already have.
-2. Type a message and press Enter. Use Shift+Enter for a new line. **Send** queues messages while the model replies, and **Stop** ends the active reply.
-3. Replies render Markdown automatically. Use **Copy** on a reply or code block, or select reply text and press Ctrl+C. If the reply reaches the context limit, select **Continue** to pick up where it stopped.
+2. Type a message and press Enter. Use Shift+Enter for a new line. Activity appears on the assistant side of the conversation. **Send** queues messages while the model replies, and **Stop** ends the active reply.
+3. AI Starter asks the model to reply in Markdown. Select text in your prompt or the assistant’s reply and press Ctrl+C. Use the three-dot reply menu for **Copy reply** or the **Copy code** link on a code block. Ctrl+A selects the text in the focused draft or message. Hover the scroll edge to reveal its scroll bar.
 
-Use **Thinking** to control whether the model is asked for a visible approach. Set preferences for response style, language, or format through **Instructions…** in the model library.
+Use **Thinking** to control whether the model is asked for a visible approach. Set preferences for response style, language, or format through **Instructions…** in the model library. Select the sun or moon in the title bar to switch themes and save your choice.
 
 ## Find and reopen chats
 
-Chats are saved on send and when replies finish, stop, or fail. Select a chat under **Today**, **Yesterday**, or **Older** to reopen it. Use **Rename** or **Delete** on the selected chat. The full transcript stays visible when the app compacts older turns for the model.
+Chats are saved on send and when replies finish, stop, or fail. Open a workspace under **Projects** and select a chat to reopen it. Right-click a workspace to move it to **Pinned** or back to **Projects**. Chats without a workspace appear under **Recents**. Use **Rename** or **Delete** on the selected chat. The full transcript stays visible when the app compacts older turns for the model.
 
-History is stored as plain JSON in `~/.local/share/AI Starter/history/` on Linux, or under `$XDG_DATA_HOME` when set. On Windows it is stored in `%LOCALAPPDATA%\AI Starter\history\`. Source and installed copies use the same history directory.
+Open the three-dot menu on a prompt or its reply and choose **Restore prompt** to start a branch from just before that turn. Edit the restored text in the composer and send it to continue. The original chat remains available. If the current reply reaches the context limit, select **Continue** to pick up where it stopped.
 
-Installed copies check GitHub for updates. Select **Install and restart** when an update is ready.
+Each workspace folder has its own plain JSON history under `~/.local/share/AI Starter/.workspace-cache/` on Linux. General chats live in `~/.local/share/AI Starter/history/`. On Linux, `$XDG_DATA_HOME` overrides `~/.local/share`. On Windows, both history locations are under `%LOCALAPPDATA%\AI Starter\`. Source and installed copies share the same history.
+
+Open **Settings** to check for updates. Installed copies also check GitHub in the background. Select **Install and restart** in Settings when an update is ready.
 
 ## Use the model library
 
-![AI Starter's model library showing the Qwen Coder downloads, the Use GPU toggle, and custom instructions](assets/app-preview.png)
+![AI Starter's light model library showing the Qwen Coder downloads, Use GPU, and custom instructions](assets/app-preview.png)
 
 The library lists the Qwen Coder downloads in [AI-LINKS](AI-LINKS) and shows which files are on disk. Select **Download and load** for a listed model, or **+ Add GGUF** to register a model already on your computer. You can pause and resume a download. **Uninstall model** frees the disk space used by a model in the app library. For GGUFs in other folders, **Remove from library** removes the entry and keeps the original file.
 
@@ -41,7 +43,7 @@ AI Starter restores the last successfully loaded model when you reopen the app. 
 
 ## Work with local files
 
-**Workspace…** opens a folder picker. Ask about the project or name a relative path such as `src/main.py` to prioritize that file. AI Starter reads excerpts from supported local files in the selected folder. Use **Clear** beside the workspace button to remove the selection. The workspace applies to the current app session.
+Select **+ Workspace…** to add a directory and start a chat there. Workspace groups and pins are saved across launches. Opening a chat switches the model’s file, skill, and agent context to the directory for that group. Name a relative path such as `src/main.py` to prioritize that file.
 
 Select **+ Attach** to include up to eight images or documents in a message. Select an attachment chip to remove it before sending. AI Starter reads text files, source code, CSV, DOCX, and PDFs with selectable text. The first image downloads the optional Qwen3-VL reader weights, which use about 2.3 GB of disk space. Attachment processing runs on your computer.
 
@@ -51,17 +53,17 @@ Queued messages run in order and keep their attachments, workspace, and skill an
 
 Select a workspace to populate **Skill** and **Agent**. **Auto-select skill** can choose a relevant skill from that workspace. Choose an agent to apply its instructions to the local model's reply.
 
-**Add skill…** and **Add agent…** accept Markdown (`.md`) files and copy them into the selected workspace. Skills are stored in `.agents/skills/<name>/SKILL.md` and agents in `.agents/agents/<name>.md`. AI Starter also finds existing definitions in `.claude`, `.codex`, `.github`, or the workspace's `skills` and `agents` folders.
+In **Settings**, **Add skill…** and **Add agent…** accept Markdown (`.md`) files and copy them into the selected workspace. Skills are stored in `.agents/skills/<name>/SKILL.md` and agents in `.agents/agents/<name>.md`. AI Starter also finds existing definitions in `.claude`, `.codex`, `.github`, or the workspace's `skills` and `agents` folders.
 
 ## Look up web sources
 
-Ask AI Starter to search, provide a URL with a request to read it, or ask for current information such as the latest release or today's weather. Verified pages appear under **Web sources**. After a sourced reply, you can ask “Source?” or “Tell me more” to use those pages again. Include “answer offline” to keep a request offline.
+Ask AI Starter to search, provide a URL with a request to read it, or ask for current information such as the latest release or today's weather. The **Web sources** section below the assistant's reply links to the verified pages. When comparing model numbers, AI Starter looks up each one and tells you when it cannot verify a source. After a lookup, say “on the internet” to search the same topic again. After a sourced reply, ask “Source?” or “Tell me more” to reuse the pages. Include “answer offline” to keep a request offline.
 
-If Chromium cannot start with its sandbox, AI Starter uses Wigolo for search and reads static text from public pages directly.
+AI Starter checks Wigolo and a fallback search provider, then reads the matched public pages. If Chromium cannot start with its sandbox, the app reads static text directly.
 
 ## Run from source
 
-Install Python 3.10+, Tk, and `llama-server`, then install the Python requirements. For browsing, install Chrome or run `python -m playwright install chromium`.
+Install Python 3.10+ and `llama-server`, then install the Python requirements, which include PySide6. For browsing, install Chrome or run `python -m playwright install chromium`.
 
 ```bash
 python3 -m pip install -r requirements.txt

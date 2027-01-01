@@ -14,6 +14,7 @@ class ChatRoutingTest(unittest.TestCase):
         research = Research("Example", "Example", (page,))
         cases = (
             ("Hey", None), ("Hey claude", None), ("heyy", None), ("yo", None), ("kumusta", None),
+            ("Can you browse the internet now?", None), ("I though you can browse the internet?", None),
             ("how are you?", None), ("ok thanks then", None), ("ok now what", None), ("what is 2+2", None),
             ("write a python hello world", None), ("read current directory in Java", None),
             ("How do I format today's date in Python?", None), ("Write a script to show the weather", None),
@@ -51,6 +52,22 @@ class ChatRoutingTest(unittest.TestCase):
         route = choose_route(wrong, {}, "Search for Arduino UNO R4", Research(), "explicit")
         self.assertEqual((route.action, route.topic, route.query), ("search", "Arduino UNO R4", "Arduino UNO R4"))
 
+    def test_capability_preamble_preserves_actual_lookup_request(self):
+        question = "Can you browse the internet now? Can you search for full specs of ESP32-DevKitC-V1"
+        research = Research()
+        reason = needs_web(question, research, False)
+        route = choose_route({}, {}, question, research, reason)
+        self.assertEqual((route.action, route.topic, route.query),
+                         ("search", "full specs ESP32-DevKitC-V1", "full specs ESP32-DevKitC-V1"))
+
+    def test_misspelled_lookup_still_runs_a_search(self):
+        question = "Can you seach the specs for ESP32-DevKitC-V1"
+        research = Research()
+        reason = needs_web(question, research, False)
+        route = choose_route({}, {}, question, research, reason)
+        self.assertEqual((reason, route.action, route.query), ("explicit", "search", "specs ESP32-DevKitC-V1"))
+        self.assertIsNone(needs_web("Don't seach online for ESP32-DevKitC-V1", research, False))
+
     def test_skill_route_is_limited_to_candidates_and_web_permission(self):
         catalog = {
             "serial-monitor-output": "Serial Monitor tags and global log names in MCU Flasher",
@@ -87,11 +104,72 @@ class ChatRoutingTest(unittest.TestCase):
                 with self.subTest(question=question):
                     queue = SimpleQueue()
                     model.generate([], "", question, False, queue, Event(), research=research, last_turn_used_web=True)
+                    self.assertEqual(queue.get_nowait(), ("research", research))
                     self.assertEqual(queue.get_nowait(), ("web_sources", (True, [(page.title, page.url)])))
                     self.assertEqual(queue.get_nowait(), ("browsing", "Checking context"))
                     self.assertEqual(queue.get_nowait(), ("browsing", ""))
                     self.assertEqual(queue.get_nowait(), ("text", "See [1]."))
                     self.assertEqual(queue.get_nowait(), ("done", ""))
+
+    def test_comparison_followup_retries_an_unsuccessful_search(self):
+        research = Research("ESP32-DevKitC-V1 ESP32-DevKitC-V4", "ESP32-DevKitC-V1 ESP32-DevKitC-V4")
+        question = "Could you provide the full specs side to side comparison?"
+        reason = needs_web(question, research, False)
+        route = choose_route({}, {}, question, research, reason)
+        self.assertEqual((reason, route.action, route.query), ("retry", "search", research.query))
+        self.assertIsNone(needs_web("thanks", research, False))
+
+    def test_on_the_internet_repeats_the_lookup_when_the_prior_search_found_a_source(self):
+        found = WebPage("https://example.org/esp32-devkitc-v4", "ESP32-DevKitC V4", "V4 documentation")
+        topic = "ESP32-DevKitC-V1 ESP32-DevKitC-V4"
+        research = Research(topic, topic, (found,))
+        question = "On the internet"
+        reason = needs_web(question, research, True)
+        route = choose_route({}, {}, question, research, reason)
+        self.assertEqual((reason, route.action, route.query), ("retry", "search", topic))
+        self.assertEqual(choose_route({}, {}, question, Research(), "explicit").action, "none")
+
+    def test_failed_lookup_reports_the_actual_attempt_without_inventing_an_answer(self):
+        model = LocalModel.__new__(LocalModel)
+        model.plan_route = Mock(return_value={})
+        model.stream = Mock()
+        updates = SimpleQueue()
+        with patch("qwen_chat.browse", side_effect=RuntimeError("no results")):
+            model.generate([], "", "Search for ESP32-S3 pinout", False, updates, Event())
+        events = list(iter(updates.get_nowait, ("done", "")))
+        model.stream.assert_not_called()
+        self.assertIn(("research", Research("ESP32-S3 pinout", "ESP32-S3 pinout")), events)
+        self.assertIn("I searched for **ESP32-S3 pinout**", next(text for event, text in events if event == "text"))
+
+    def test_web_capability_question_describes_the_app_without_starting_a_search(self):
+        model = LocalModel.__new__(LocalModel)
+        research = Research("ESP32-DevKitC-V1", "ESP32-DevKitC-V1")
+        with patch("qwen_chat.browse") as browse:
+            for question in ("Can you search the internet?", "Can you browse the internet now?",
+                             "I though you can browse the internet?", "I thought you could browse the web!"):
+                with self.subTest(question=question):
+                    updates = SimpleQueue()
+                    model.generate([], "", question, False, updates, Event(), research=research)
+                    event, answer = updates.get_nowait()
+                    self.assertEqual(event, "text")
+                    self.assertIn("**AI Starter can search the public web", answer)
+                    self.assertEqual(updates.get_nowait(), ("done", ""))
+        browse.assert_not_called()
+
+    def test_partial_version_comparison_lists_unverified_model_before_generating(self):
+        found = WebPage("https://example.org/esp32-devkitc-v4", "ESP32-DevKitC V4", "V4 documentation")
+        model = LocalModel.__new__(LocalModel)
+        model.plan_route = Mock(return_value={})
+        model.stream = Mock()
+        updates = SimpleQueue()
+        with patch("qwen_chat.browse", return_value=[found]):
+            model.generate([], "", "Search ESP32-DevKitC-V1 vs ESP32-DevKitC-V4", False, updates, Event())
+        events = list(iter(updates.get_nowait, ("done", "")))
+        answer = next(value for event, value in events if event == "text")
+        model.stream.assert_not_called()
+        self.assertIn(("web_sources", (False, [(found.title, found.url)])), events)
+        self.assertIn("| ESP32-DevKitC-V1 | Unverified |", answer)
+        self.assertIn("| ESP32-DevKitC-V4 | [1] |", answer)
 
     def test_prompt_controls_automatic_browsing(self):
         page = WebPage("https://example.org/forecast", "Manila forecast", "Rain expected.")

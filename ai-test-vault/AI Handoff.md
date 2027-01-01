@@ -1,6 +1,6 @@
 # AI Handoff
 
-AI Starter is a Python and Tk desktop app for running local GGUF models. Version `0.3.0` adds saved chats, a redesigned transcript and composer, automatic web routing, GPU preference persistence, and continuation for replies that fill the context window. The normal entry point is `./run_qwen_chat.sh` from the repository root.
+AI Starter is a PySide6 desktop app for running local GGUF models. Version `0.5.1` adds workspace pins, sun and moon theme icons, and web references below completed replies. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
 
 ```bash
 ./run_qwen_chat.sh
@@ -8,14 +8,16 @@ AI Starter is a Python and Tk desktop app for running local GGUF models. Version
 xvfb-run -a -s '-screen 0 1600x1000x24' .venv/bin/python -B -m unittest discover -s tests
 ```
 
-Use the last command on Linux to exercise the Tk tests in a virtual display. The ordinary unit test command can skip GUI cases on a headless machine.
+The Qt tests default to offscreen rendering. On Linux, run `QT_QPA_PLATFORM=xcb xvfb-run -a .venv/bin/python -B -m unittest discover -s tests` to exercise the X11 platform plugin.
 
 ## Where to start a change
 
 | Task | Read first |
 | --- | --- |
-| Reply behavior, model loading, queue, or cancellation | `qwen_chat.py` |
+| Reply behavior and local inference | `qwen_chat.py` |
+| Desktop state, background tasks, model loading, queue, and cancellation | `qt_starter.py` |
 | Transcript, copy controls, attachments, or composer | `chat_view.py`, `starter_ui.py` |
+| App icon and screenshot assets | `assets/ai-starter.png`, `assets/ai-starter.ico`, `README.md` |
 | Saved messages and compacted model context | `chat_history.py` and the history methods in `qwen_chat.py` |
 | Whether a message should use the web | `chat_routing.py` |
 | Search results, public URLs, and page extraction | `web_browser.py` |
@@ -27,7 +29,8 @@ Use the last command on Linux to exercise the Tk tests in a virtual display. The
 
 - `0.2.0` installations predate this work. Verify the installed version separately from the source checkout when behavior looks different.
 - On the RTX 2060 SUPER, the 7B Q4_K_M model offloaded all 29 layers. Start there when testing on this machine. The 14B file and the image reader can use a mix of GPU and CPU layers.
-- The reply format depends on the model. The eight-prompt check found that Qwen could still add Markdown fences around requested raw output. See [[Verification]].
+- The current system prompt always requests Markdown, including fenced code. Earlier raw-output format checks in [[Verification]] describe the `0.3.0` behavior.
+- The sidebar lists workspace chats under **Pinned** or **Projects** and general chats under **Recents**. Opening a chat applies its directory to the model's local references. Use **Restore prompt** in either message menu to branch before the turn and edit the original prompt.
 - When recording a new result, include the app version, model, runtime, and whether you used the source or installed app. Keep private conversations and model files in their existing local directories.
 
 For changes that affect multiple areas, read [[Architecture]] and [[Decisions]] before editing. For installer work, use [[Release Runbook]].

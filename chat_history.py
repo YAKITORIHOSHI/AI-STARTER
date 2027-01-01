@@ -1,6 +1,8 @@
 """Store complete transcripts and their compacted model context as local JSON."""
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 import os
 from tempfile import NamedTemporaryFile
@@ -9,12 +11,30 @@ from uuid import UUID, uuid4
 from model_library import download_lock
 
 
+def history_for_workspace(history, workspace):
+    if workspace is None:
+        return history
+    key = sha256(os.fsencode(os.path.normcase(workspace))).hexdigest()
+    return history.parent / ".workspace-cache" / key
+
+
 def new_chat():
     return {
         "version": 1, "id": str(uuid4()), "title": "New chat",
         "created": datetime.now(timezone.utc).isoformat(), "updated": None, "model": "",
         "messages": [], "context": {"summary": "", "turns": []},
     }
+
+
+def fork_before_prompt(chat, index):
+    messages = deepcopy(chat["messages"][:index])
+    turns = [(user["content"], reply["content"]) for user, reply in zip(messages, messages[1:])
+             if user["role"] == "user" and reply["role"] == "assistant" and reply["content"]
+             and reply.get("status") not in ("error", "queued", "pending")]
+    branch = new_chat()
+    branch.update(title=chat["title"][:78] + " (restored)", model=chat.get("model", ""), messages=messages,
+                  context={"summary": "", "turns": turns})
+    return branch
 
 
 def chat_path(directory, chat_id):

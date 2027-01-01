@@ -2,23 +2,35 @@
 
 ## Python decides when to look up web information
 
-`needs_web` permits an explicit lookup, a request to read a URL, a freshness signal, or a clear follow-up immediately after a sourced reply. The planner can write a query and select a relevant project skill. The gate keeps greetings, local work, and calculations offline by default. A request such as “search it” makes the intent explicit. Offline wording takes precedence.
+`needs_web` permits an explicit lookup, a request to read a URL, a freshness signal, or a clear follow-up immediately after a lookup. A follow-up reuses verified pages or retries the previous search when it found none. The planner can write a query and select a relevant project skill. The gate keeps greetings, local work, and calculations offline by default. Offline wording takes precedence.
 
-Retrieved page text is labeled as reference material in the latest prompt. That placement helps the model use fetched content when the user includes a URL. The web layer filters for relevant public pages and the transcript labels verified sources. Reopening history restores source links, titles, and the conversation context.
+Short prompts such as “on the internet” request a fresh lookup on the previous topic. The renderer shows the resulting sources or the lookup failure from the app.
 
-When the browser cannot start with its sandbox, the app keeps the same public URL and redirect checks and extracts text with a static HTML parser. Wigolo still supplies search results in that case.
+Retrieved page text is labeled as reference material in the latest prompt. That placement helps the model use fetched content when the user includes a URL. The web layer filters for relevant public pages. The transcript displays the links below the completed reply. Reopening history restores source links, titles, and the conversation context.
+
+The system prompt describes the app's browsing capability. A standalone capability question gets a direct app response, including after a failed web lookup. A capability question followed by a lookup request is removed from the search keywords. Explicit lookup wording includes the typo “seach.” Searches for a specific part number start with the identifier. Comparisons check each distinct part number separately and report incomplete source coverage before generating a reply.
+
+Wigolo proposes search results first. When it finds no matching result, Yahoo! JAPAN supplies additional links through the guarded HTTP reader. Playwright renders fetched pages with the Chromium sandbox enabled. The static parser handles extraction when the browser cannot start. Single-part lookups reserve time for related product-family pages when an exact match is unverified. Web excerpts preserve headings and group table cells into rows so release dates and facts stay connected.
 
 ## Scope skills and agents to the selected workspace
 
-The pickers start empty and use Markdown files from the chosen workspace. An import creates a project-local copy and preserves same-named definitions. A queued request keeps the original selection so changing the workspace only affects later messages.
+The pickers start empty and use Markdown files from the chosen workspace. Settings enables imports when a workspace is selected. An import creates a project-local copy and preserves same-named definitions. A queued request keeps the original selection so changing the workspace only affects later messages.
+
+The app bundles its pre-skill and post-skill with the model prompt. The pre-skill guides request interpretation and planning. The post-skill checks the reply against the request and gathered evidence. Both apply in general chats and workspace chats.
 
 ## Keep the displayed transcript independent of model context
 
 Compaction summarizes older context to make room to reply. History preserves the displayed messages, attachment names, approach, and sources. The saved model context has its own summary and recent turn list. A chat switch clears queued prompts and current attachment chips. History files are plain JSON so both source and installed runs can read them.
 
-## Keep the Tk text transcript
+The sidebar remembers workspace folders and groups chats by absolute directory. Pinning moves a workspace between **Projects** and **Pinned** and saves the preference in `settings.json`. General chats appear directly under **Recents**. Selecting a group starts a fresh chat and keeps the unsent draft. Selecting a saved chat loads that group's directory and refreshes its skill and agent catalog. **Restore prompt** in either message menu branches before the selected turn and rebuilds model context from that prefix. Historical attachment names remain in saved messages.
 
-The redesign embeds user bubbles and copy controls in the Tk transcript. It preserves text selection, Markdown, and streaming without introducing a second UI framework. Markdown redraws are throttled during generation, and the final update renders immediately.
+## Use PySide6 for the desktop and background tasks
+
+Qt text widgets provide selection in prompts, replies, and the composer. The three-dot menus provide prompt restoration and reply copying. Markdown rendering batches redraws while streaming and flushes the final update immediately. `QThread` tasks report model, reply, download, and update events with queued signals. The existing inference protocol and file formats also support previously saved data.
+
+Qt applies warm glass surfaces and orange and red action colors. The title-bar toggle changes the active palette in place and persists the choice. The app and installer share the blue and violet icon.
+
+The Qt title bar and dialogs use the platform's window management. Scrollbar gutters reserve space and reveal the thumb on pointer entry. Live activity sits below the transcript on the assistant side while a reply is in progress.
 
 ## Save device choice independently of model load
 

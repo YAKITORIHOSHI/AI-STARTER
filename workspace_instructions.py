@@ -1,11 +1,19 @@
 """Find and import the Markdown skills and agents in a selected workspace."""
 
 from itertools import count
+from pathlib import Path
 import re
 
 
 PROJECT_ROOTS = (".agents", ".claude", ".codex", ".github", "")
 MCU_SKILL_ROOTS = ("LITE-MODE", "MCU_Flasher_APK", "SIMULATOR", "SIMULATOR/mcu_simulator/assistant")
+
+
+def workspace_directories(values):
+    if not isinstance(values, list):
+        return []
+    paths = (Path(value) for value in values if isinstance(value, str) and "\0" not in value)
+    return list(dict.fromkeys(path for path in paths if path.is_absolute()))
 
 
 def definition_name(path, kind):

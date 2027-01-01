@@ -10,22 +10,31 @@ if TYPE_CHECKING:
 
 FILLER_WORDS = frozenset("""
     about also an and answer are as at be browse by can check could did do does dumb find for from give had has have help how
-    in information internet into is it its just know latest look mean me need now none of okay ok on only please
+    hey hello hi in information internet into is it its just know latest look mean me need now none of okay ok on only or please
     search see show should some tell than thanks that the them then there these they this those summarize summarise
     to up use using want was web were what when where which who why will with would yeah yes you your
     official specification specifications spec specs technical documentation docs page pages
-    available google bing result results website
+    available google bing result results website again online compare compared comparison versus vs between diff differences
 """.split())
 QUERY_DETAILS = frozenset("documentation latest official spec specs specification specifications technical".split())
-ONLINE = (r"(?:search|browse) (?:the (?:web|internet)|online)|(?:look up|find|check) online"
+SEARCH_VERB = r"sear?ch"
+ONLINE = (rf"(?:{SEARCH_VERB}|browse|use) (?:the (?:web|internet)|online)|(?:look up|find|check|research) online"
+          r"|go online"
           r"|look (?:it|this|that) up|google (?:for|it|this|that)")
 SEARCH_REQUEST = re.compile(
-    rf"\b(?:{ONLINE}|search (?:for|it|this|that))\b"
+    rf"\b(?:{ONLINE}|{SEARCH_VERB} (?:for|it|this|that))\b"
     r"|(?:^\s*|[.!?,;:]\s*|\b(?:please|you|then|and|to|maybe|can|could|should|would|also|first)\s+)"
-    r"(?:search|look up|google(?!\s+(?:chrome|cloud|docs|drive|maps|play|sheets|pixel|gemini)\b))(?=\s+\S)",
+    rf"(?:{SEARCH_VERB}|look up|google(?!\s+(?:chrome|cloud|docs|drive|maps|play|sheets|pixel|gemini)\b))(?=\s+\S)",
     re.IGNORECASE,
 )
 ONLINE_REQUEST = re.compile(rf"\b(?:{ONLINE})\b", re.IGNORECASE)
+WEB_CAPABILITY_QUESTION = re.compile(
+    r"^\s*(?:(?:(?:can|could) you|I (?:think|thought?) you (?:can|could)) (?:actually |really |still )?"
+    rf"(?:browse|{SEARCH_VERB}|access|use) (?:the )?(?:web|internet)|"
+    r"do you have (?:web|internet) access|(?:can|could) you go online)"
+    r"(?: (?:now|yet))?\s*(?:[?.!]+\s*|$)",
+    re.IGNORECASE,
+)
 LINK_REQUEST = re.compile(
     r"\b(?:open|read|visit|fetch|check|summari[sz]e|review)\b"
     r"|\b(?:explain|what(?:['’]s| is) (?:on|at|in)) (?:this|the) (?:page|website|article|link)\b"
@@ -33,8 +42,9 @@ LINK_REQUEST = re.compile(
     re.IGNORECASE,
 )
 OFFLINE_REQUEST = re.compile(
-    r"\b(?:offline only|(?:answer|respond|reply) offline|(?:no|without) (?:web (?:browsing|search)|internet)"
-    r"|(?:do not|don['’]t) (?:browse|google|search online|(?:use|search) (?:the )?(?:web|internet)))\b", re.IGNORECASE
+    rf"\b(?:offline only|(?:answer|respond|reply) offline|(?:no|without) (?:web (?:browsing|{SEARCH_VERB})|internet)"
+    rf"|(?:do not|don['’]t) (?:browse|google|{SEARCH_VERB} online|(?:use|{SEARCH_VERB}) (?:the )?(?:web|internet)))\b",
+    re.IGNORECASE,
 )
 FRESH_REQUEST = re.compile(
     r"\b(?:latest|today|tomorrow|news|price[sd]?|weather|forecast|release date|right now|"
@@ -55,8 +65,18 @@ FOLLOW_UP = re.compile(
     r"(?:can you )?elaborate(?: on (?:it|that|this))?|where did you (?:find|get) (?:it|that|this)|"
     r"what about (?:it|that|this)|is that (?:right|correct|still true))", re.IGNORECASE,
 )
-REQUEST_CLAUSE = re.compile(r"[;.!?]\s+|,?\s+\b(?:and|then)\s+(?=(?:please\s+)?(?:search|google|look up|write|create|implement)\b)",
-                            re.IGNORECASE)
+DETAILS_REQUEST = re.compile(
+    r"(?:(?:can|could|would) you )?(?:give|provide|show)(?: me)? (?:the )?(?:full |detailed )?"
+    r"(?:specs|specifications|details|comparison)(?: side[- ](?:by|to)[- ]side(?: comparison)?)?"
+    r"|(?:can you )?compare (?:them|those)(?: side[- ]by[- ]side)?",
+    re.IGNORECASE,
+)
+WEB_RETRY = re.compile(r"(?:online|(?:on|from) (?:the )?(?:web|internet)|(?:use|using|with) playwright)",
+                       re.IGNORECASE)
+REQUEST_CLAUSE = re.compile(
+    rf"[;.!?]\s+|,?\s+\b(?:and|then)\s+(?=(?:please\s+)?(?:{SEARCH_VERB}|google|look up|write|create|implement)\b)",
+    re.IGNORECASE,
+)
 CASUAL_MESSAGE = re.compile(
     r"\s*(?:(?:hey+|hi+|hello|yo+)(?: (?:there|claude|qwen|chatgpt|assistant))?|"
     r"good (?:morning|afternoon|evening)|how are you|kumusta|"
@@ -72,8 +92,12 @@ def web_text(question):
 
 def needs_web(question, research, last_turn_used_web):
     question = web_text(question)
-    if OFFLINE_REQUEST.search(question):
+    if OFFLINE_REQUEST.search(question) or WEB_CAPABILITY_QUESTION.fullmatch(question):
         return None
+    follow_up = question.strip(" \t\n.!?")
+    follow_up = re.sub(r"\s+please$", "", follow_up, flags=re.IGNORECASE)
+    if WEB_RETRY.fullmatch(follow_up):
+        return "retry" if research.topic and research.query else "explicit"
     coding = CODE_REQUEST.search(question)
     # Test link intent outside the URL so a path like /read can't trigger it.
     outside_url = re.sub(r"https?://\S+", " ", question, flags=re.IGNORECASE)
@@ -85,9 +109,11 @@ def needs_web(question, research, last_turn_used_web):
         return "explicit"
     if not coding and FRESH_REQUEST.search(outside_url):
         return "fresh"
-    follow_up = question.strip(" \t\n.!?")
-    if last_turn_used_web and research.pages and FOLLOW_UP.fullmatch(follow_up):
-        return "follow_up"
+    if FOLLOW_UP.fullmatch(follow_up) or DETAILS_REQUEST.fullmatch(follow_up):
+        if last_turn_used_web and research.pages:
+            return "follow_up"
+        if research.topic and research.query and not research.pages:
+            return "retry"
     return None
 
 
@@ -143,6 +169,7 @@ def candidate_skills(descriptions, question, turns):
 
 
 def clean_query(text):
+    text = WEB_CAPABILITY_QUESTION.sub("", text)
     text = SEARCH_REQUEST.sub(" ", text)
     text = re.sub(r"\b(?:site|inurl):\S+", " ", text, flags=re.IGNORECASE)
     words = re.findall(r"[^\W_][\w.+-]*", text)
@@ -164,10 +191,13 @@ def choose_route(proposed, candidates, question, research, web_reason, urls=(), 
         return Route(skill=skill, action="open", links=tuple(urls))
     if web_reason == "follow_up" and research.pages:
         return Route(skill=skill, action="reuse", topic=research.topic)
+    if web_reason == "retry" and research.topic and research.query:
+        return Route(skill=skill, action="search", topic=research.topic, query=research.query)
     if web_reason not in ("explicit", "fresh"):
         return Route(skill=skill)
 
-    topic = clean_query(web_text(question))
+    prompt = web_text(question).strip(" \t\n.!?")
+    topic = "" if WEB_RETRY.fullmatch(re.sub(r"\s+please$", "", prompt, flags=re.IGNORECASE)) else clean_query(prompt)
     if web_reason == "explicit" and not topic_words(topic):
         topic = research.topic or clean_query(web_text(previous_question))
     terms = topic_words(topic)

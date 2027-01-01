@@ -1,114 +1,117 @@
+import os
 from pathlib import Path
-import tkinter as tk
-from tkinter import ttk
 import unittest
-from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QTextCursor
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QToolButton
 
 from chat_view import ChatView
-from starter_ui import BG, CODE_HEADER, StarterTheme
 
 
 class ChatViewTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def setUp(self):
-        try:
-            self.root = tk.Tk(className="AIStarter")
-        except tk.TclError:
-            self.skipTest("A desktop display is required.")
-        self.addCleanup(self.root.destroy)
-        self.theme = StarterTheme(self.root)
-        self.root.geometry("880x600")
-        parent = tk.Frame(self.root, bg=BG)
-        parent.pack(fill="both", expand=True, padx=(218, 0))
-        self.files = [Path(f"document-with-a-long-name-{index}.txt") for index in range(8)]
-        self.thinking = tk.BooleanVar(self.root, value=True)
-        self.view = ChatView(parent, tk.StringVar(self.root, "Example chat"), tk.StringVar(self.root, "Ready"),
-                             self.thinking, send=lambda *_: None, stop=lambda: None,
-                             attach=lambda: None, remove_attachment=self.remove, clear_queue=lambda: None,
-                             continue_reply=lambda: None)
-        self.view.set_workspace_options(["example-skill"], ["reviewer"], workspace=True)
-        self.root.update()
+        self.restored = []
+        self.view = ChatView(Path('assets/ai-starter.png'), lambda: None, lambda _: None, lambda: None,
+                             lambda: None, self.restored.append, lambda: None)
+        self.view.resize(644, 600)
+        self.view.show()
+        self.addCleanup(self.view.close)
+        self.app.processEvents()
 
-    def remove(self, path):
-        self.files.remove(path)
-        self.view.set_attachments(self.files)
+    def test_user_prompt_is_selectable_and_read_only(self):
+        field = self.view.add_prompt({'content': 'Select this text from my own prompt.'}, 4)
+        self.app.processEvents()
+        field.setFocus()
+        cursor = field.textCursor()
+        cursor.setPosition(0)
+        cursor.setPosition(16, QTextCursor.MoveMode.KeepAnchor)
+        field.setTextCursor(cursor)
+        QTest.keyClick(field, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(self.app.clipboard().text(), 'Select this text')
+        QTest.keyClicks(field, 'cannot edit')
+        self.assertEqual(field.toPlainText(), 'Select this text from my own prompt.')
 
-    def test_composer_grows_wraps_and_removes_individual_attachments(self):
-        view = self.view
-        self.assertEqual(view.entry.cget("height"), 1)
-        self.assertFalse(view.stop_button.winfo_ismapped())
-        view.entry.insert("1.0", "A single line that wraps in the composer. " * 65)
-        view.set_attachments(self.files)
-        view.set_generating(True)
-        self.addCleanup(view.set_generating, False)
-        self.root.update()
-        self.assertEqual(view.entry.cget("height"), 8)
-        self.assertTrue(view.stop_button.winfo_ismapped())
-        self.assertTrue(view.send_button.winfo_ismapped())
-        chips = view.attachment_row.winfo_children()
-        self.assertEqual(len(chips), 8)
-        self.assertTrue(all(chip.winfo_x() + chip.winfo_width() <= view.attachment_row.winfo_width() for chip in chips))
-        chips[2].invoke()
-        self.root.update()
-        self.assertEqual(len(self.files), 7)
-        view.clear_draft()
-        self.root.update()
-        self.assertEqual(view.entry.cget("height"), 1)
-        self.assertTrue(view.entry_hint.winfo_ismapped())
+    def test_prompt_and_reply_menus_restore_the_same_turn(self):
+        prompt = self.view.add_prompt({'content': 'Restore this one.'}, 7)
+        reply = self.view.add_reply({'content': 'Reply in **Markdown**.', 'status': 'done'}, 7)
+        bubble = prompt.parentWidget()
+        actions = bubble.parentWidget().findChild(QToolButton)
+        self.app.processEvents()
+        self.assertLess(actions.geometry().right(), bubble.geometry().left())
+        menu = actions.menu()
+        self.assertEqual([action.text() for action in menu.actions()], ['Restore prompt'])
+        menu.actions()[0].trigger()
+        self.assertEqual([action.text() for action in reply.actions.menu().actions()], ['Copy reply', 'Restore prompt'])
+        reply.actions.menu().actions()[0].trigger()
+        self.assertEqual(self.app.clipboard().text(), 'Reply in **Markdown**.')
+        reply.actions.menu().actions()[1].trigger()
+        self.assertEqual(self.restored, [7, 7])
 
-    def test_user_bubble_stays_right_aligned_on_resize_with_fifty_turns(self):
-        view = self.view
-        for turn in range(50):
-            prompt = "X" * 600 if turn == 49 else f"Question {turn}"
-            view.write_user({"content": prompt})
-            view.begin_reply()
-            reply = {"content": f"Answer {turn}", "model": "Qwen", "status": "done"}
-            view.show_reply(reply, final=True)
-            view.finish_reply(reply)
-        self.root.update()
-        last = next(label for label in view.bubble_labels if label.cget("text") == "X" * 600).master
-        text = view.transcript
-        self.assertLessEqual(last.winfo_width(), text.winfo_width() * .70)
-        self.assertGreaterEqual(last.winfo_x() + last.winfo_width(), text.winfo_width() - 14)
-        before = last.winfo_height()
-        self.root.geometry("1460x950")
-        self.root.update()
-        self.assertEqual(view.column.winfo_width(), 760)
-        self.assertLess(last.winfo_height(), before)
-        self.assertIn("Answer 0", text.get("1.0", "end"))
-        self.assertIn("Answer 49", text.get("1.0", "end"))
+    def test_web_sources_follow_the_completed_reply(self):
+        reply = self.view.add_reply({'content': '', 'status': 'pending'}, 0)
+        url = 'https://example.com/board'
+        reply.data.update(sources=[('Board guide', url)], content='Board **specifications**')
+        reply.render(self.view.palette, True, busy=True)
+        self.assertTrue(reply.sources.isHidden())
 
-    def test_markdown_stream_copy_and_keyboard_selection(self):
-        view = self.view
-        reply = {"content": "# Sample\n\n1. First\n   - Nested\n\n", "model": "Qwen", "status": "done"}
-        with (patch("chat_view.time.monotonic", side_effect=[10, 10.04, 10.16, 10.18]),
-              patch.object(view, "render_reply", wraps=view.render_reply) as render):
-            view.show_reply(reply)
-            reply["content"] += "A | B\n--- | ---\none | two\n\n"
-            view.show_reply(reply)
-            self.assertEqual(render.call_count, 1)
-            reply["content"] += "```python\nprint('sample')\n"
-            view.show_reply(reply)
-            self.assertEqual(render.call_count, 2)
-            self.assertIn("print('sample')", view.transcript.get("1.0", "end"))
-            reply["content"] += "```\n\nFinal answer."
-            view.show_reply(reply, final=True)
-            self.assertEqual(render.call_count, 3)
-        view.finish_reply(reply)
-        self.root.update()
-        transcript = view.transcript.get("1.0", "end")
-        self.assertIn("    • Nested", transcript)
-        self.assertIn("one  │  two", transcript)
-        self.assertNotIn("```", transcript)
-        self.assertTrue(view.transcript.tag_ranges("md_title"))
-        for row in view.full_rows:
-            button = next(child for child in row.winfo_children() if isinstance(child, ttk.Button))
-            button.invoke()
-            expected = "print('sample')\n" if row.cget("bg") == CODE_HEADER else reply["content"]
-            self.assertEqual(self.root.clipboard_get(), expected)
-        start = view.transcript.search("Final answer.", "1.0")
-        view.transcript.tag_add("sel", start, f"{start}+13c")
-        view.transcript.focus_force()
-        self.root.update()
-        view.transcript.event_generate("<Control-c>")
-        self.root.update()
-        self.assertEqual(self.root.clipboard_get(), "Final answer.")
+        reply.data['status'] = 'done'
+        reply.render(self.view.palette, True)
+        self.app.processEvents()
+        self.assertTrue(reply.sources.isVisible())
+        self.assertLess(reply.text.geometry().bottom(), reply.sources.geometry().top())
+        self.assertIn('Web sources', reply.sources.toPlainText())
+        self.assertIn(f'href="{url}"', reply.sources.toHtml())
+
+    def test_markdown_table_and_code_copy(self):
+        message = '### Sample\n\n| A | B |\n| --- | --- |\n| foo | bar |\n\n```python\nprint(42)\n```'
+        reply = self.view.add_reply({'content': message, 'status': 'done'}, 0)
+        self.assertIn('foo', reply.text.toPlainText())
+        self.assertIn('Copy code', reply.text.toPlainText())
+        reply.open_link(QUrl('ai-starter-copy:0'))
+        self.assertEqual(self.app.clipboard().text(), 'print(42)\n')
+
+    def test_untrusted_markdown_cannot_load_external_images(self):
+        content = '![secret](file:///local/private.png)\n\n<script>evil()</script>'
+        reply = self.view.add_reply({'content': content}, 0)
+        self.assertIsNone(reply.text.loadResource(2, QUrl('file:///local/private.png')))
+        self.assertIn('<script>evil()</script>', reply.text.toPlainText())
+
+    def test_empty_draft_selects_no_text_and_caret_remains_at_start(self):
+        entry = self.view.entry
+        entry.setFocus()
+        QTest.keyClick(entry, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        self.assertFalse(entry.textCursor().hasSelection())
+        QTest.keyClicks(entry, 'First line')
+        QTest.keyClick(entry, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyClicks(entry, 'Second line')
+        QTest.keyClick(entry, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(entry.textCursor().selectedText().replace('\u2028', '\n').replace('\u2029', '\n'),
+                         'First line\nSecond line')
+
+    def test_send_fits_with_live_activity_at_minimum_width(self):
+        self.view.set_scope({'my skill': None}, {'my agent': None}, True)
+        self.view.set_activity('Searching for a board guide…')
+        self.view.set_attachments([Path(f'board-notes-{index}.txt') for index in range(8)])
+        self.app.processEvents()
+        self.assertTrue(self.view.activity.isVisible())
+        self.assertLess(self.view.activity.geometry().bottom(), self.view.composer.geometry().top())
+        control = self.view.send_button
+        self.assertTrue(control.isVisible())
+        self.assertLess(control.pos().x() + control.width(), self.view.composer.width())
+
+    def test_prompt_wraps_when_the_window_is_resized(self):
+        field = self.view.add_prompt({'content': 'A' * 550}, 0)
+        self.app.processEvents()
+        before = field.height()
+        self.view.resize(1050, 600)
+        self.app.processEvents()
+        self.assertLess(field.height(), before)
+        self.assertEqual(field.toPlainText(), 'A' * 550)

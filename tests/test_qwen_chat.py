@@ -1,93 +1,23 @@
 import unittest
 from contextlib import nullcontext
+from io import BytesIO
+import json
 from pathlib import Path
 from queue import SimpleQueue
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 from threading import Event
-import tkinter as tk
 from unittest.mock import Mock, patch
 
-from chat_history import load_chat
-from chat_view import CodeBlock, MARKDOWN, markdown_spans
-from model_library import read_settings, remember_loaded_model
+from chat_view import MARKDOWN
 from qwen_chat import (
-    CONTEXT_TOKENS, CONTINUE_PROMPT, ChatWindow, LocalModel, SKILL_CHARS, chat_messages,
+    CONTEXT_TOKENS, CONTINUE_PROMPT, POST_SKILL, PRE_SKILL, LocalModel, SKILL_CHARS, chat_messages,
     gpu_available, reference_excerpt, reply_parts, thinking_options,
 )
 from workspace_instructions import workspace_catalog
 
 
 class ChatTest(unittest.TestCase):
-    def test_composer_controls_fit_at_minimum_width(self):
-        try:
-            root = tk.Tk(className="AIStarter")
-        except tk.TclError:
-            self.skipTest("A desktop display is required.")
-        self.addCleanup(root.destroy)
-        with (
-            TemporaryDirectory() as folder,
-            patch("qwen_chat.MODEL_DIR", Path(folder)),
-            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
-            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
-            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
-            patch("qwen_chat.APP_VERSION", ""),
-        ):
-            app = ChatWindow(root, "llama-server")
-            root.geometry("880x600")
-            app.ready = True
-            app.open_chat()
-            app.view.set_generating(True)
-            self.addCleanup(app.view.set_generating, False)
-            root.update()
-
-            self.assertEqual(app.view.transcript.winfo_rootx(), app.view.composer.winfo_rootx())
-            self.assertLessEqual(app.view.attach_button.winfo_rooty(), app.view.send_button.winfo_rooty())
-            self.assertEqual(app.view.skill_picker.winfo_width(), app.view.skill_picker.winfo_reqwidth())
-            self.assertTrue(app.view.stop_button.winfo_ismapped())
-            self.assertTrue(app.view.send_button.winfo_ismapped())
-            self.assertTrue(app.view.entry_hint.winfo_ismapped())
-            self.assertEqual(app.view.entry_hint.winfo_y(), app.view.entry.bbox("1.0")[1])
-            app.view.entry.insert("1.0", "A new message")
-            root.update()
-            self.assertFalse(app.view.entry_hint.winfo_ismapped())
-
-            app.ready, app.cancel = True, Event()
-            with patch("qwen_chat.filedialog.askdirectory", return_value=folder) as choose:
-                app.choose_workspace()
-                self.assertTrue(choose.call_args.kwargs["mustexist"])
-            app.send()
-            app.clear_workspace()
-            self.assertEqual(app.pending[0].work_directory, Path(folder).resolve())
-            self.assertIsNone(app.work_directory)
-
-    def test_startup_preloads_the_last_model_on_its_saved_device(self):
-        try:
-            root = tk.Tk(className="AIStarter")
-        except tk.TclError:
-            self.skipTest("A desktop display is required.")
-        self.addCleanup(root.destroy)
-        with TemporaryDirectory() as folder:
-            directory = Path(folder)
-            model = directory / "local.gguf"
-            model.touch()
-            remember_loaded_model(directory / "last-model.json", model, True)
-            with (
-                patch("qwen_chat.MODEL_DIR", directory),
-                patch("qwen_chat.MODEL_REGISTRY", directory / "added-models.json"),
-                patch("qwen_chat.APP_SETTINGS", directory / "settings.json"),
-                patch("qwen_chat.HISTORY_DIR", directory / "history"),
-                patch("qwen_chat.APP_VERSION", ""),
-                patch.object(root, "after") as schedule,
-            ):
-                app = ChatWindow(root, "llama-server")
-                self.addCleanup(app.progress.stop)
-                self.assertEqual(app.model_path, model)
-                self.assertTrue(app.use_gpu.get())
-                self.assertFalse(app.ready)
-                self.assertEqual(app.view.entry.cget("state"), "disabled")
-                schedule.assert_called_once_with(30, app.start_model, app.load_cancel)
-
     def test_inference_device_selection(self):
         for use_gpu in (False, True):
             with self.subTest(use_gpu=use_gpu), patch("qwen_chat.subprocess.Popen") as start:
@@ -121,102 +51,6 @@ class ChatTest(unittest.TestCase):
                     self.assertEqual(gpu_available("llama-server"), expected)
             run.side_effect = TimeoutExpired("llama-server", 5)
             self.assertFalse(gpu_available("llama-server"))
-
-    def test_gpu_toggle_saves_and_immediately_reloads_active_model(self):
-        try:
-            root = tk.Tk(className="AIStarter")
-        except tk.TclError:
-            self.skipTest("A desktop display is required.")
-        self.addCleanup(root.destroy)
-        with (
-            TemporaryDirectory() as folder,
-            patch("qwen_chat.MODEL_DIR", Path(folder)),
-            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
-            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
-            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
-            patch("qwen_chat.APP_VERSION", ""),
-            patch("qwen_chat.gpu_available", return_value=True) as detect,
-        ):
-            app = ChatWindow(root, "llama-server")
-            self.assertTrue(app.use_gpu.get())
-            detect.assert_called_once_with("llama-server")
-            app.ready, app.model = True, Mock(use_gpu=True)
-            app.model_path = Path(folder) / "in-use.gguf"
-            app.model_name.set("Active model")
-            with patch.object(app, "begin_load") as load:
-                app.gpu_button.invoke()
-                self.assertIs(read_settings(Path(folder) / "settings.json")["use_gpu"], False)
-                load.assert_called_once_with(app.model_path, "Active model")
-
-    def test_sidebar_history_keeps_messages_through_compaction_and_reopens(self):
-        try:
-            root = tk.Tk(className="AIStarter")
-        except tk.TclError:
-            self.skipTest("A desktop display is required.")
-        self.addCleanup(root.destroy)
-        with (
-            TemporaryDirectory() as folder,
-            patch("qwen_chat.MODEL_DIR", Path(folder)),
-            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
-            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
-            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
-            patch("qwen_chat.APP_VERSION", ""),
-            patch("qwen_chat.gpu_available", return_value=False),
-            patch("qwen_chat.threading.Thread") as worker,
-        ):
-            history = Path(folder) / "history"
-            app = ChatWindow(root, "llama-server")
-            app.ready, app.model = True, Mock()
-            app.model_path = Path(folder) / "local.gguf"
-            app.model_name.set("Test model")
-            app.open_chat()
-            app.show_approach.set(False)
-            app.attachments.append(Path(folder) / "sample.txt")
-            chat_id = app.chat["id"]
-            app.view.entry.insert("1.0", "First question")
-            app.send()
-            self.assertFalse(worker.call_args.kwargs["args"][3])
-            self.assertEqual(load_chat(history, chat_id)["messages"][0]["files"], ["sample.txt"])
-            self.assertEqual(load_chat(history, chat_id)["messages"][1]["status"], "pending")
-            self.assertTrue(app.history_list.instate(["disabled"]))
-            self.assertTrue(app.gpu_button.instate(["disabled"]))
-            app.new_chat()
-            self.assertEqual(app.chat["id"], chat_id)
-            app.updates.put(("text", "First answer"))
-            app.updates.put(("done", ""))
-            app.poll()
-
-            app.view.entry.insert("1.0", "Second question")
-            app.send()
-            app.view.entry.insert("1.0", "Queued question")
-            app.send()
-            self.assertEqual(load_chat(history, chat_id)["messages"][-1]["status"], "queued")
-            app.clear_queue()
-            app.updates.put(("compacted", ("Earlier conversation summary", [], 1)))
-            app.updates.put(("web_sources", (False, [("Example", "https://example.org")])))
-            app.updates.put(("text", "Second answer"))
-            app.updates.put(("finish_reason", "length"))
-            app.updates.put(("done", ""))
-            app.poll()
-
-            saved = load_chat(history, chat_id)
-            self.assertEqual([item["content"] for item in saved["messages"]],
-                             ["First question", "First answer", "Second question", "Second answer"])
-            self.assertEqual(saved["context"]["turns"], [["Second question", "Second answer"]])
-            self.assertEqual(saved["messages"][-1]["status"], "length")
-            app.new_chat()
-            app.history_list.selection_set(chat_id)
-            app.open_history()
-            self.assertEqual(app.chat_title.get(), "First question")
-            self.assertTrue(app.last_turn_used_web)
-            self.assertIn("First answer", app.view.transcript.get("1.0", "end"))
-            self.assertIn("Web sources", app.view.transcript.get("1.0", "end"))
-            app.view.continue_button.invoke()
-            app.stop_reply()
-            app.updates.put(("text", "A partial continuation"))
-            app.updates.put(("done", ""))
-            app.poll()
-            self.assertEqual(load_chat(history, chat_id)["messages"][-1]["status"], "stopped")
 
     def test_streaming_never_shows_partial_tags(self):
         approach = "Use a small example."
@@ -276,63 +110,6 @@ class ChatTest(unittest.TestCase):
             self.assertIn("Act as the workspace's code reviewer.", messages[0]["content"])
             self.assertIn("Use the project's formatting checklist.", messages[1]["content"])
 
-    def test_workspace_controls_import_markdown_and_keep_queued_choices(self):
-        try:
-            root = tk.Tk(className="AIStarter")
-        except tk.TclError:
-            self.skipTest("A desktop display is required.")
-        self.addCleanup(root.destroy)
-        with (
-            TemporaryDirectory() as folder,
-            patch("qwen_chat.MODEL_DIR", Path(folder)),
-            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
-            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
-            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
-            patch("qwen_chat.APP_VERSION", ""),
-            patch("qwen_chat.gpu_available", return_value=False),
-        ):
-            directory = Path(folder)
-            selected = directory / "selected"
-            selected.mkdir()
-            skills = selected / "SKILLS"
-            skills.mkdir()
-            (skills / "existing.md").write_text("Existing local guidance.", encoding="utf-8")
-            skill = directory / "Formatting.md"
-            agent = directory / "Review.Agent.MD"
-            invalid = directory / "Other.txt"
-            for file in (skill, agent, invalid):
-                file.write_text("Some instructions.", encoding="utf-8")
-
-            app = ChatWindow(root, "llama-server")
-            app.ready = True
-            app.open_chat()
-            self.assertFalse(app.view.skill_picker.cget("values"))
-            self.assertFalse(app.view.agent_picker.cget("values"))
-            with patch("qwen_chat.filedialog.askdirectory", return_value=str(selected)):
-                app.choose_workspace()
-            self.assertIn("existing", app.view.skill_picker.cget("values"))
-            for kind, source in (("skill", skill), ("agent", agent)):
-                with patch("qwen_chat.filedialog.askopenfilename", return_value=str(source)) as choose:
-                    app.add_workspace_definition(kind)
-                    self.assertEqual(choose.call_args.kwargs["filetypes"], [("Markdown", "*.md *.MD")])
-            with (patch("qwen_chat.filedialog.askopenfilename", return_value=str(invalid)),
-                  patch("qwen_chat.show_dialog") as error):
-                app.add_workspace_definition("agent")
-                error.assert_called_once()
-            self.assertEqual(app.view.agent_picker.get(), "review")
-            self.assertEqual(app.view.skill_picker.get(), "formatting")
-
-            app.cancel = Event()
-            app.view.entry.insert("1.0", "Review this workspace.")
-            app.send()
-            app.clear_workspace()
-            self.assertFalse(app.view.skill_picker.cget("values"))
-            self.assertFalse(app.view.agent_picker.cget("values"))
-            request = app.pending[0]
-            self.assertEqual(request.work_directory, selected)
-            self.assertEqual(request.skill_path, selected / ".agents/skills/formatting/SKILL.md")
-            self.assertEqual(request.agent_path, selected / ".agents/agents/review.md")
-
     def test_long_skill_supplies_the_matching_passage(self):
         reference = (
             "---\nname: example\n---\n\n# Other workflows\n"
@@ -346,8 +123,30 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(messages[1]["role"], "user")
         self.assertEqual(messages[1]["content"], excerpt)
         self.assertNotIn("<plan>", messages[0]["content"])
-        self.assertIn("Follow the user's instructions exactly", messages[0]["content"])
+        self.assertIn("Follow the latest request's language, length, and content", messages[0]["content"])
         self.assertEqual(thinking_options(True)["reasoning_effort"], "max")
+
+    def test_markdown_and_browser_capability_remain_in_the_system_message(self):
+        for web in ("", "[1] An example web source"):
+            with self.subTest(web=bool(web)):
+                messages = chat_messages([("Earlier question", "Earlier reply")], "Continue", True,
+                                         web=web, custom_instructions="Brief replies.", agent="Explain clearly.")
+                self.assertIn("AI Starter can search the public web", messages[0]["content"])
+                self.assertIn("Always write the reply in Markdown", messages[0]["content"])
+
+    def test_embedded_prompt_skills_apply_to_planning_and_reply_without_a_workspace(self):
+        question = "Search for the ESP32 DevKitC guide."
+        model = LocalModel.__new__(LocalModel)
+        choice = {"message": {"content": json.dumps({"skill": "", "query": "ESP32 DevKitC guide"})}}
+        model.post = Mock(return_value=BytesIO(json.dumps({"choices": [choice]}).encode()))
+        route = model.plan_route(question, {}, True, "", Event())
+        self.assertEqual(route["query"], "ESP32 DevKitC guide")
+        planner = model.post.call_args.args[1]["messages"][0]["content"]
+        self.assertIn(PRE_SKILL, planner)
+        self.assertNotIn(POST_SKILL, planner)
+        system, user = chat_messages([], question, False)
+        self.assertLess(system["content"].index(PRE_SKILL), system["content"].index(POST_SKILL))
+        self.assertEqual(user, {"role": "user", "content": question})
 
     def test_compaction_keeps_recent_turns_and_replaces_older_context(self):
         model = LocalModel.__new__(LocalModel)
@@ -414,15 +213,13 @@ class ChatTest(unittest.TestCase):
         self.assertTrue(updates.empty())
 
     def test_markdown_and_plain_text(self):
-        from markdown_it.tree import SyntaxTreeNode
-
         source = "# Sample\n\nPlain text.\n\n```cpp\n  int ledPin = 13;\n```"
-        tree = SyntaxTreeNode(MARKDOWN.parse(source))
-        spans = list(markdown_spans(tree.children))
-        self.assertIn(("Sample", ("md_title",)), spans)
-        self.assertIn(("Plain text.", ()), spans)
-        self.assertIn((CodeBlock("  int ledPin = 13;\n", "cpp"), ("md_code",)), spans)
-        self.assertNotIn("```", "".join(text for text, _ in spans if isinstance(text, str)))
+        state = {}
+        html = MARKDOWN.render(source, state)
+        self.assertIn('<h1>Sample</h1>', html)
+        self.assertIn('<p>Plain text.</p>', html)
+        self.assertIn('Copy code', html)
+        self.assertEqual(state['codes'], ['  int ledPin = 13;\n'])
         self.assertEqual(reply_parts(source, finished=True), ("", source))
 
     def test_workspace_excerpts_are_provided_with_relative_paths(self):

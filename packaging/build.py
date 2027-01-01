@@ -35,10 +35,10 @@ def app_bundle(stage, archive, browsers, search, version):
     ]
     if WINDOWS:
         options.extend(("--icon", str(ROOT / "assets/ai-starter.ico")))
-    run(sys.executable, "-m", "PyInstaller", *options, str(ROOT / "qwen_chat.py"))
+    run(sys.executable, "-m", "PyInstaller", *options, str(ROOT / "qt_starter.py"))
     bundle = dist / "AI-Starter"
     archive_contents = CArchiveReader(str(bundle / EXE_NAME)).open_embedded_archive("PYZ.pyz").toc
-    if missing := {"chat_history", "chat_view", "workspace_instructions"} - archive_contents.keys():
+    if missing := {"qwen_chat", "chat_history", "chat_view", "workspace_instructions"} - archive_contents.keys():
         raise RuntimeError(f"The application bundle is missing: {', '.join(sorted(missing))}.")
     internal = bundle / "_internal"
     (internal / "APP_VERSION").write_text(version + "\n", encoding="utf-8")
@@ -96,6 +96,7 @@ def debian_package(bundle, stage, output, version):
         "libfontconfig1, libnss3, libnspr4, libglib2.0-0 | libglib2.0-0t64, libdbus-1-3, "
         "libatk1.0-0 | libatk1.0-0t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, "
         "libxkbcommon0, libxcb1, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, "
+        "libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-render-util0, libxcb-xkb1, libxkbcommon-x11-0, libegl1, libgl1, "
         "libgbm1, libvulkan1, libasound2 | libasound2t64"
     )
     control = package / "DEBIAN" / "control"

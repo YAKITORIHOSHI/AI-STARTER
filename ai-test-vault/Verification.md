@@ -1,5 +1,50 @@
 # Verification
 
+## AI Starter 0.5.1
+
+- All 69 tests passed on Linux with both the offscreen and X11 Qt platform plugins. Checks cover workspace pinning and history scope, reference links below the completed reply, the prompt menu position, theme persistence, and the wrapped model card at 880×600.
+
+## AI Starter 0.5.0
+
+- All 67 tests passed with the PySide6 X11 platform plugin. The Qt checks cover persistent workspace groups, opening a chat with its originating directory and skills, theme persistence, queued replies, both restore menus, and copying Markdown and code.
+- A real pointer drag selected and copied a prompt. Escape dismissed the message menu. The Send button remained inside the composer through 130 resizes from 880 to 1,460 pixels wide with a reply in progress.
+- The installed Qt app persisted both theme choices and opened Settings. Qwen2.5 Coder 7B loaded all 29 layers on the GPU. The exact prompt “Hey can u search for ESP32-DevKitC-1 full specs?” retrieved Espressif's Arduino board guide under **Web sources** and returned specifications drawn from it.
+- The Debian package contains PySide6 Qt Core, Gui, and Widgets with X11 and Wayland platform plugins. The desktop and Windows icon assets use the blue and violet A. Windows runtime verification remains open.
+
+## AI Starter 0.4.4
+
+- All 69 tests passed on Linux with Xvfb. Coverage includes closing and reopening Settings during an update, preserving a ready installer, and keeping the empty composer out of selection while allowing real draft text and newlines to be selected.
+- Send stayed fully inside the composer through 130 resize steps between 880 and 1,460 pixels wide, with Stop and the live web status visible. The status appears on the assistant side below the transcript. The README screenshots show the current sidebar and chat history design.
+- The exact prompt “Search for full SPECS on github or google: ESP32-DevKitC-V1” returned related Espressif documentation in a live source run. The app could not verify the exact V1 designation. The fallback deadline regression covers an exact lookup that expires before related pages can be checked.
+- The installed Debian app opened Settings and completed all three live lookup checks with Qwen2.5 Coder 7B. The V1 query returned related Espressif pages, the V4 search returned the official guide, and the Kotlin answer used the published 2.5.0 release and its date. The desktop app then launched with the saved 14B selection and offloaded 27 of 49 layers to the GPU. Windows runtime verification remains open.
+
+## AI Starter 0.4.3
+
+- All 66 tests passed on Linux. The packaged model planner received the pre-skill before choosing references, and the reply instructions applied both embedded skills without requiring a workspace.
+- The selected history row stayed visible at 880×600. Settings accepted Markdown imports for both a workspace skill and an agent, and kept those controls disabled when no workspace was selected. A contrasting surface behind the modal confirmed visibility through all four corner cutouts.
+- The installed app opened Espressif’s V4 guide through search and found related Espressif documentation for a lookup that used the spelling “seach” and the unverified V1 designation. The Kotlin check found the release page, but the model mistook a planned release for a published one. Version 0.4.4 preserves the dated release rows in web excerpts.
+
+## AI Starter 0.4.2
+
+- All 62 tests passed on Linux with Xvfb. Native X11 input verified that the Restore prompt menu dismisses on a composer click, a click outside the window, and Escape. Choosing Restore still invokes the selected prompt.
+- The two sidebar cards match the surrounding rail at their rounded corners. Both cards render in full at 880×600 and 1200×790. The refreshed README previews and installed Linux icons use the new orange, red, and white A on black glass.
+- The installed Debian build loaded Qwen2.5 Coder 7B with 29 of 29 GPU layers on Vulkan. The ESP32-DevKitC-V1 lookup reported that it could not verify a source. The follow-up “I though you can browse the internet?” returned the app's browsing capability without adding sources. Opening Espressif's V4 guide returned the official page and identified the revision correctly.
+- A separate Playwright check loaded the V4 guide with the Chromium sandbox enabled. The Windows icon was checked at 16, 24, 32, 48, 64, 128, and 256 pixels. Windows runtime verification remains open.
+
+## AI Starter 0.4.1
+
+- All 60 tests passed on Linux. The chat checks cover Ctrl+A, caret spacing after clearing a draft, reply-only copy controls, and hover scrollbars that preserve the transcript width.
+- The custom title bar passed move, edge resize, minimize, maximize, and restore checks with Xfwm. The delete confirmation displayed one title and canceled safely. The installed app opened with its themed frame under GNOME.
+- Two workspaces with the same folder name retained separate histories across three launches. Restoring a prompt opened a new branch with the original prompt in the composer and left the original response on disk.
+- The installed build repeated the ESP32 comparison after “On the internet.” It retrieved Espressif's V4 guide and marked V1 unverified. Playwright rendered static page text with its sandbox enabled. The 7B model returned a fenced Python block and loaded 29 of 29 layers on the GPU.
+- The README screenshots were recaptured at 1200×790. The chat and library layouts were also checked at the minimum 880×600 size.
+
+## AI Starter 0.4.0
+
+- All 55 tests passed on Linux with a virtual display. Screenshots covered the empty chat, a populated chat, and the model library at desktop and minimum sizes. Tested blank-area clicks, reply selection, Markdown table wrapping and copying, and horizontal scrolling for wide tables.
+- The installed Debian app ran Qwen2.5 Coder 7B with 29 of 29 layers on the GPU. It confirmed its web capability, found Espressif's V4 guide, marked the V1 designation unverified, and returned a fenced Python code block.
+- The rename dialog worked with desktop motion enabled and with reduced motion. The README previews and packaged app icon use the orange, white, red, and black theme.
+
 ## AI Starter 0.3.0
 
 - The baseline at `f3797b1` was 29 passing tests. The new suite has 47 passing tests on Linux, including the Tk tests in a virtual display.

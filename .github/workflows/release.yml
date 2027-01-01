@@ -49,11 +49,12 @@ jobs:
           grep -Fx "${VERSION#v}" "$RUNNER_TEMP/install-test/opt/ai-starter/_internal/APP_VERSION"
           grep -Fx 'Name=AI Starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           grep -Fx 'Icon=ai-starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
-          grep -Fx 'StartupWMClass=Aistarter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
-          command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb xauth)
-          xvfb-run -a python -m unittest discover -s tests -v
+          grep -Fx 'StartupWMClass=AI-Starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxkbcommon-x11-0
+          QT_QPA_PLATFORM=xcb xvfb-run -a python -m unittest discover -s tests -v
           code=0
-          xvfb-run -a timeout 8 "$RUNNER_TEMP/install-test/opt/ai-starter/AI-Starter" || code=$?
+          QT_QPA_PLATFORM=xcb xvfb-run -a timeout 8 "$RUNNER_TEMP/install-test/opt/ai-starter/AI-Starter" || code=$?
           test "$code" -eq 124
       - name: Build and launch Windows installer
         if: runner.os == 'Windows'
@@ -130,5 +131,14 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
-            --notes "AI Starter now saves local conversations, offers automatic web research and workspace Markdown skills and agents, and reloads the running model when GPU acceleration changes. The conversation view adds a compact composer, copy controls, and a Continue action for replies that reach the context limit. Use the Windows x64 setup executable or the Linux amd64 Debian package." \
-            installers/*.exe installers/*.deb
+            --notes-file - installers/*.exe installers/*.deb <<'NOTES'
+          AI Starter now uses PySide6 for its desktop interface, including a glass theme and a persistent sun and moon toggle.
+
+          - Verified web links appear beneath the assistant reply. Follow-up questions can reuse those sources.
+          - The sidebar groups workspace chats under Pinned and Projects. Chats without a workspace appear under Recents.
+          - Select text in your own prompts and use either message menu to restore a turn. The assistant menu also copies the reply.
+          - Settings includes update checks and workspace imports for Markdown skills and agents.
+          - The composer has redesigned dropdowns, and the model card wraps long names and GPU status lines.
+
+          Download the Windows x64 setup executable or the Linux amd64 Debian package below.
+          NOTES
