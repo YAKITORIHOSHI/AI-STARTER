@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 
 from PIL import Image
+from PyInstaller.archive.readers import CArchiveReader
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,9 @@ def app_bundle(stage, archive, browsers, search, version):
         options.extend(("--icon", str(ROOT / "assets/ai-starter.ico")))
     run(sys.executable, "-m", "PyInstaller", *options, str(ROOT / "qwen_chat.py"))
     bundle = dist / "AI-Starter"
+    archive_contents = CArchiveReader(str(bundle / EXE_NAME)).open_embedded_archive("PYZ.pyz").toc
+    if missing := {"chat_history", "chat_view", "workspace_instructions"} - archive_contents.keys():
+        raise RuntimeError(f"The application bundle is missing: {', '.join(sorted(missing))}.")
     internal = bundle / "_internal"
     (internal / "APP_VERSION").write_text(version + "\n", encoding="utf-8")
     unpacked = stage / "llama-release"
@@ -51,7 +55,11 @@ def app_bundle(stage, archive, browsers, search, version):
     for file in runtime.parent.iterdir():
         if file.name == RUNTIME_NAME or file.suffix.lower() == ".dll" or ".so" in file.name or file.name == "LICENSE":
             shutil.copy2(file, llama / file.name, follow_symlinks=False)
-    shutil.copytree(browsers, internal / "browsers", ignore=shutil.ignore_patterns(".links"))
+    bundled_browsers = internal / "browsers"
+    shutil.copytree(browsers, bundled_browsers, ignore=shutil.ignore_patterns(".links"))
+    if not WINDOWS:
+        for manifest in bundled_browsers.rglob("*.deps"):
+            manifest.chmod(0o644)
     tools = internal / "tools"
     tools.mkdir()
     search_binary = tools / ("wigolo.exe" if WINDOWS else "wigolo")
@@ -81,8 +89,10 @@ def debian_package(bundle, stage, output, version):
         original.thumbnail((256, 256), Image.Resampling.LANCZOS)
         original.save(icon)
 
+    # Bundled system libraries target the build machine's glibc. Release CI uses Ubuntu 22.04.
+    glibc = os.confstr("CS_GNU_LIBC_VERSION").split()[-1]
     depends = (
-        "libc6 (>= 2.35), libstdc++6, libgomp1, libx11-6, libxext6, libxft2, libxrender1, "
+        f"libc6 (>= {glibc}), libstdc++6, libgomp1, libx11-6, libxext6, libxft2, libxrender1, "
         "libfontconfig1, libnss3, libnspr4, libglib2.0-0 | libglib2.0-0t64, libdbus-1-3, "
         "libatk1.0-0 | libatk1.0-0t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, "
         "libxkbcommon0, libxcb1, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, "
@@ -107,7 +117,7 @@ def debian_package(bundle, stage, output, version):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version", default=(ROOT / "APP_VERSION").read_text(encoding="utf-8").strip())
     parser.add_argument("--llama", type=Path, required=True)
     parser.add_argument("--browsers", type=Path, required=True)
     parser.add_argument("--wigolo", type=Path, required=True)

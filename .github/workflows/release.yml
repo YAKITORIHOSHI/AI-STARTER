@@ -130,5 +130,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
-            --notes "This release brings a redesigned conversation view, model library, controls, and loading and update screens. The README shows both the chat and model library. Use the Windows x64 setup executable or the Linux amd64 Debian package." \
+            --notes "AI Starter now saves local conversations, offers automatic web research and workspace Markdown skills and agents, and reloads the running model when GPU acceleration changes. The conversation view adds a compact composer, copy controls, and a Continue action for replies that reach the context limit. Use the Windows x64 setup executable or the Linux amd64 Debian package." \
             installers/*.exe installers/*.deb

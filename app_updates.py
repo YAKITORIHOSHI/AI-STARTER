@@ -222,7 +222,7 @@ class UpdatePanel:
             show_dialog(self.root, "Update ready", "Finish the current model task before restarting.")
             return
         if not show_dialog(self.root, "Install AI Starter update",
-                           f"Version {self.update.version} is ready. Restarting closes the current conversation.",
+                           f"Version {self.update.version} is ready. Saved chats are available after restart.",
                            action="Install and restart", cancel=True):
             return
         dialog, card = dialog_surface(self.root, "Updating AI Starter")
