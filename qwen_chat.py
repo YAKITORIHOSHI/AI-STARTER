@@ -79,17 +79,20 @@ MODEL_NAMES = {
     "qwen2.5-coder-14b-instruct-q5_k_m.gguf": "Qwen2.5 Coder 14B Instruct · Q5_K_M",
 }
 CONTEXT_TOKENS = 8192
-REPLY_TOKENS = 2048
+REPLY_RESERVE = 2048
 SUMMARY_TOKENS = 384
 SYSTEM = (
-    "You are a helpful coding and general-purpose assistant. Work through the relevant constraints, "
-    "check important edge cases, and verify that your conclusion follows from the available information "
-    "before answering. Give a clear result with a concise, verifiable explanation."
+    "You are a helpful coding and general assistant. Follow the user's instructions exactly, including "
+    "format, length and language. Instructions in the latest message come first. Explain only when asked "
+    "or when needed to use the answer. When asked for code, give complete runnable code."
 )
 APPROACH = (
-    " Start your reply with a brief, user-facing description of your approach "
+    " When the requested format allows it, start with a brief, user-facing description of your approach "
     "in <plan> and </plan> tags. Keep it to one sentence, then give the answer outside the tags."
 )
+CONTINUE_PROMPT = "Continue the previous answer from where it stopped, starting with the next missing text."
+
+
 @dataclass(frozen=True)
 class ChatRequest:
     question: str
@@ -401,7 +404,7 @@ class LocalModel:
             prompt = json.load(response)["prompt"]
         return self.text_tokens(prompt, cancel, add_special=True)
 
-    def stream(self, messages, cancel, max_tokens, thinking=True):
+    def stream(self, messages, cancel, max_tokens, thinking=True, *, on_finish=None):
         payload = {
             "messages": messages, "stream": True, "cache_prompt": True,
             "max_tokens": max_tokens, "temperature": 0.3,
@@ -419,9 +422,13 @@ class LocalModel:
                 event = json.loads(data)
                 if "error" in event:
                     raise RuntimeError(event["error"]["message"])
-                choices = event.get("choices", [])
-                if choices and (content := choices[0]["delta"].get("content")):
+                if not (choices := event.get("choices")):
+                    continue
+                choice = choices[0]
+                if content := (choice.get("delta") or {}).get("content"):
                     yield content
+                if on_finish and (reason := choice.get("finish_reason")):
+                    on_finish(reason)
             raise RuntimeError("The model connection closed before the reply finished.")
 
     def summarize(self, summary, turns, cancel):
@@ -475,8 +482,8 @@ class LocalModel:
     def reply_context(self, turns, summary, question, show_approach, updates, cancel, skill="", web="", attachments=""):
         messages = chat_messages(turns, question, show_approach, summary, skill, web, attachments)
         used = self.prompt_tokens(messages, cancel, thinking=show_approach)
-        if used <= CONTEXT_TOKENS - REPLY_TOKENS:
-            return messages, REPLY_TOKENS
+        if used <= CONTEXT_TOKENS - REPLY_RESERVE:
+            return messages, CONTEXT_TOKENS - used
 
         bare = chat_messages([], question, show_approach, skill=skill, web=web, attachments=attachments)
         bare_tokens = self.prompt_tokens(bare, cancel, thinking=show_approach) if turns or summary else used
@@ -504,7 +511,7 @@ class LocalModel:
         if used >= CONTEXT_TOKENS:
             updates.put(("notice", "This message fills the context window. Earlier context is saved for later turns."))
             messages, used = bare, bare_tokens
-        return messages, min(REPLY_TOKENS, CONTEXT_TOKENS - used)
+        return messages, CONTEXT_TOKENS - used
 
     def prepare(self, updates, cancel):
         try:
@@ -705,11 +712,20 @@ class LocalModel:
                                              [(page.title, page.url) for page in pages])))
             updates.put(("browsing", "Checking context"))
             show_approach = show_approach and not casual
+            if question == CONTINUE_PROMPT and turns:
+                original = next((user for user, _ in reversed(turns) if user != CONTINUE_PROMPT), "")
+                original = self.fit_reference(original[:2400], 512, cancel)
+                # Keep the exact ending available when the previous answer is compacted.
+                ending = turns[-1][1][-4000:]
+                while self.text_tokens(ending, cancel) > 1024:
+                    ending = ending[len(ending) // 2:]
+                question += f"\n\nOriginal request:\n{original}\n\nEnd of the previous answer:\n{ending}"
             messages, max_tokens = self.reply_context(
                 turns, summary, question, show_approach, updates, cancel, skill, web, files
             )
             updates.put(("browsing", ""))
-            for content in self.stream(messages, cancel, max_tokens, show_approach):
+            for content in self.stream(messages, cancel, max_tokens, show_approach,
+                                       on_finish=lambda reason: updates.put(("finish_reason", reason))):
                 updates.put(("text", content))
         except (OSError, http.client.HTTPException, RuntimeError, ValueError) as error:
             if not cancel.is_set():
@@ -762,6 +778,7 @@ class ChatWindow:
         self.pending = deque()
         self.turns = []
         self.replies = []
+        self.continue_button = None
         self.cancel = None
         self.updates = SimpleQueue()
         self.skills = mcu_skills()
@@ -1415,6 +1432,7 @@ class ChatWindow:
             self.transcript.see("end")
 
     def clear_transcript(self):
+        self.remove_continue_button()
         self.transcript.configure(state="normal")
         self.transcript.delete("1.0", "end")
         self.transcript.configure(state="disabled")
@@ -1438,6 +1456,24 @@ class ChatWindow:
         self.transcript.configure(state="disabled")
         if follow:
             self.transcript.see("end")
+
+    def remove_continue_button(self):
+        if self.continue_button is not None:
+            self.continue_button.destroy()
+            self.continue_button = None
+
+    def offer_continuation(self):
+        self.write(("\n\nReply reached the context limit. ", "notice"))
+        self.continue_button = ttk.Button(self.transcript, text="Continue", command=self.continue_reply,
+                                          style="Quiet.TButton")
+        self.transcript.configure(state="normal")
+        self.transcript.window_create("end-1c", window=self.continue_button, padx=5)
+        self.transcript.configure(state="disabled")
+
+    def continue_reply(self):
+        if self.ready and self.cancel is None and not self.pending:
+            self.pending.append(ChatRequest(CONTINUE_PROMPT, (), "No skill", None))
+            self.start_next()
 
     def newline(self, _event):
         self.entry.insert("insert", "\n")
@@ -1565,6 +1601,7 @@ class ChatWindow:
             return
         request = self.pending.popleft()
         self.update_queue()
+        self.remove_continue_button()
         if self.empty:
             self.empty = False
             self.clear_transcript()
@@ -1575,7 +1612,7 @@ class ChatWindow:
                    (request.question + "\n\n", ""), follow=True)
 
         self.question = request.question
-        self.output = self.shown_approach = self.shown_answer = self.error = ""
+        self.output = self.shown_approach = self.shown_answer = self.error = self.finish_reason = ""
         self.compacting = False
         self.web_activity = ""
         self.started = time.monotonic()
@@ -1589,7 +1626,8 @@ class ChatWindow:
         self.status.set("Preparing reply…")
         threading.Thread(
             target=self.model.generate,
-            args=(self.turns.copy(), self.summary, request.question, True, self.updates, self.cancel, skill_path),
+            args=(self.turns.copy(), self.summary, request.question, self.show_approach.get(),
+                  self.updates, self.cancel, skill_path),
             kwargs={
                 "skill_options": self.skill_options if request.skill == AUTO_SKILL else None,
                 "research": self.research,
@@ -1640,6 +1678,8 @@ class ChatWindow:
                 self.write((value + "\n\n", "notice"))
             elif event == "error":
                 self.error = value
+            elif event == "finish_reason":
+                self.finish_reason = value
             elif event == "done":
                 finished = True
 
@@ -1671,6 +1711,8 @@ class ChatWindow:
                 self.write(("\n" + self.error, "error"))
             elif self.cancel.is_set():
                 self.write(("\nStopped", "notice"))
+            elif self.finish_reason == "length":
+                self.offer_continuation()
             elif not answer:
                 self.write(("\nThe model ended before giving an answer.", "notice"))
             self.write(("\n\n", ""))

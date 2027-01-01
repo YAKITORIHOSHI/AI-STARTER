@@ -1,4 +1,5 @@
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from queue import SimpleQueue
 from tempfile import TemporaryDirectory
@@ -8,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from model_library import remember_loaded_model
 from qwen_chat import (
-    ChatWindow, LocalModel, MARKDOWN, REPLY_TOKENS, SKILL_CHARS, chat_messages, markdown_spans,
+    CONTEXT_TOKENS, CONTINUE_PROMPT, ChatWindow, LocalModel, MARKDOWN, SKILL_CHARS, chat_messages, markdown_spans,
     mcu_skills, reference_excerpt, reply_parts, thinking_options,
 )
 
@@ -150,7 +151,7 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(messages[1]["role"], "user")
         self.assertEqual(messages[1]["content"], excerpt)
         self.assertNotIn("<plan>", messages[0]["content"])
-        self.assertIn("verify", messages[0]["content"])
+        self.assertIn("Follow the user's instructions exactly", messages[0]["content"])
         self.assertEqual(thinking_options(True)["reasoning_effort"], "max")
 
     def test_compaction_keeps_recent_turns_and_replaces_older_context(self):
@@ -172,7 +173,38 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(messages[1]["content"], skill)
         self.assertIn("The project codename is Cedar.", messages[3]["content"])
         self.assertEqual(messages[-3]["content"], recent[0])
-        self.assertEqual(reply_limit, REPLY_TOKENS)
+        self.assertEqual(reply_limit, CONTEXT_TOKENS - sum(len(item["content"]) for item in messages))
+
+    def test_generation_uses_the_remaining_window_and_reports_length(self):
+        model = LocalModel.__new__(LocalModel)
+        model.prompt_tokens = Mock(return_value=850)
+        model.post = Mock(return_value=nullcontext([
+            b'data: {"choices":[{"delta":{"content":"Part of a reply."}}]}\n',
+            b'data: {"choices":[{"finish_reason":"length"}]}\n', b'data: [DONE]\n',
+        ]))
+        updates, cancel = SimpleQueue(), Event()
+        model.generate([], "", "List example inputs.", False, updates, cancel)
+        events = []
+        while not updates.empty():
+            events.append(updates.get_nowait())
+        self.assertEqual(events[-3:], [("text", "Part of a reply."), ("finish_reason", "length"), ("done", "")])
+        payload = model.post.call_args.args[1]
+        self.assertEqual(payload["max_tokens"], CONTEXT_TOKENS - 850)
+        self.assertEqual(payload["reasoning_effort"], "none")
+        self.assertNotIn("<plan>", payload["messages"][0]["content"])
+
+    def test_continuation_retains_the_tail_when_context_compacts(self):
+        model = LocalModel.__new__(LocalModel)
+        model.prompt_tokens = Mock(side_effect=lambda messages, _, thinking: sum(len(item["content"]) for item in messages))
+        model.text_tokens = Mock(side_effect=lambda text, _: len(text))
+        model.summarize = Mock(return_value="The user asked for a long script.")
+        model.stream = Mock(return_value=iter(["next_line()\n"]))
+        earlier = ("Write a long script.", "step()\n" * 1500 + "last_line()")
+        model.generate([earlier], "", CONTINUE_PROMPT, False, SimpleQueue(), Event())
+        model.summarize.assert_called_once()
+        latest = model.stream.call_args.args[0][-1]["content"]
+        self.assertIn("Write a long script.", latest)
+        self.assertTrue(latest.endswith("last_line()"))
 
     def test_oversized_new_message_keeps_the_original_context(self):
         model = LocalModel.__new__(LocalModel)

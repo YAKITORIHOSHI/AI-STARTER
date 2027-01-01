@@ -72,7 +72,7 @@ class ChatRoutingTest(unittest.TestCase):
         model.plan_route = Mock(side_effect=AssertionError("No new routing request is needed"))
         model.web_reference = Mock(return_value="Arduino specifications")
         model.reply_context = Mock(return_value=([], 20))
-        model.stream = Mock(side_effect=lambda *args: iter(["See [1]."]))
+        model.stream = Mock(side_effect=lambda *args, **kwargs: iter(["See [1]."]))
         with (
             patch("qwen_chat.WEB_AVAILABLE", True),
             patch("qwen_chat.browse", side_effect=AssertionError("No new search is needed")),
@@ -92,7 +92,7 @@ class ChatRoutingTest(unittest.TestCase):
         model = LocalModel.__new__(LocalModel)
         model.web_reference = Mock(return_value="Manila forecast")
         model.reply_context = Mock(return_value=([], 20))
-        model.stream = Mock(side_effect=lambda *args: iter(["A reply."]))
+        model.stream = Mock(side_effect=lambda *args, **kwargs: iter(["A reply."]))
         cases = (
             ("Hey", {}, False, None),
             ("Explain this string in my code: 'https://example.org'", {"action": "open"}, False, None),
