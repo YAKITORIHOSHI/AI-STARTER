@@ -85,7 +85,7 @@ class ChatTest(unittest.TestCase):
 
     def test_project_skill_catalog_prefers_the_primary_copy(self):
         with TemporaryDirectory() as directory:
-            project = Path(directory)
+            project = Path(directory).resolve()
             primary = project / ".agents/skills/mcu-gui/SKILL.md"
             duplicate = project / ".github/skills/mcu-gui/SKILL.md"
             simulator = project / "SIMULATOR/.agents/skills/simulator-pins/SKILL.md"

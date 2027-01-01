@@ -1,6 +1,6 @@
 # AI Handoff
 
-AI Starter is a PySide6 desktop app for running local GGUF models. Version `0.5.1` adds workspace pins, sun and moon theme icons, and web references below completed replies. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
+AI Starter is a PySide6 desktop app for running local GGUF models. The `0.5.2` build includes workspace pins, sun and moon theme icons, and web references below completed replies. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
 
 ```bash
 ./run_qwen_chat.sh

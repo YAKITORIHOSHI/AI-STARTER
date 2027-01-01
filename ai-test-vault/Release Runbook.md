@@ -18,8 +18,8 @@ xvfb-run -a -s '-screen 0 1600x1000x24' .venv/bin/python -B -m unittest discover
 The package is written to `release/ai-starter_<version>_amd64.deb`. The build checks that the chat view, history, and workspace instruction modules are inside the executable archive. Check the Debian metadata and launch the extracted or installed app with a display. For distribution, build on the release workflow's Ubuntu baseline so the bundled Python runtime targets that system's library versions.
 
 ```bash
-dpkg-deb -I release/ai-starter_0.5.1_amd64.deb
-sudo apt install ./release/ai-starter_0.5.1_amd64.deb
+dpkg-deb -I release/ai-starter_0.5.2_amd64.deb
+sudo apt install ./release/ai-starter_0.5.2_amd64.deb
 dpkg-query -W ai-starter
 ai-starter
 ```
