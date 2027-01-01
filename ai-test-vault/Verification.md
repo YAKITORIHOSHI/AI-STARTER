@@ -1,5 +1,9 @@
 # Verification
 
+## AI Starter 0.5.2
+
+- Windows passed the test suite and the Inno Setup install and launch check. Ubuntu passed the offscreen tests. The X11 check failed because Qt's `xcb` plugin also needs `libxcb-shape0`. Version 0.5.3 includes that dependency in the Debian package and verifies X11 before building.
+
 ## AI Starter 0.5.1
 
 - All 69 tests passed on Linux with both the offscreen and X11 Qt platform plugins. Checks cover workspace pinning and history scope, reference links below the completed reply, the prompt menu position, theme persistence, and the wrapped model card at 880×600.

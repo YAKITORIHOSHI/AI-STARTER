@@ -34,12 +34,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libgbm1 libvulkan1 xvfb xauth \
-            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxkbcommon-x11-0
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0
       - name: Install build dependencies
         run: |
           python -m pip install -r requirements.txt "pyinstaller>=6.18,<7"
           python -m playwright install --only-shell chromium
           python -m unittest discover -s tests -v
+      - name: Test with the Linux X11 platform
+        if: runner.os == 'Linux'
+        run: QT_QPA_PLATFORM=xcb xvfb-run -a python -m unittest discover -s tests -v
       - name: Build Debian package
         if: runner.os == 'Linux'
         run: |
@@ -56,7 +59,6 @@ jobs:
           grep -Fx 'Name=AI Starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           grep -Fx 'Icon=ai-starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
           grep -Fx 'StartupWMClass=AI-Starter' "$RUNNER_TEMP/install-test/usr/share/applications/ai-starter.desktop"
-          QT_QPA_PLATFORM=xcb xvfb-run -a python -m unittest discover -s tests -v
           code=0
           QT_QPA_PLATFORM=xcb xvfb-run -a timeout 8 "$RUNNER_TEMP/install-test/opt/ai-starter/AI-Starter" || code=$?
           test "$code" -eq 124

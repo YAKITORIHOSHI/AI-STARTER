@@ -96,7 +96,8 @@ def debian_package(bundle, stage, output, version):
         "libfontconfig1, libnss3, libnspr4, libglib2.0-0 | libglib2.0-0t64, libdbus-1-3, "
         "libatk1.0-0 | libatk1.0-0t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, "
         "libxkbcommon0, libxcb1, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, "
-        "libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-render-util0, libxcb-xkb1, libxkbcommon-x11-0, libegl1, libgl1, "
+        "libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-render-util0, libxcb-shape0, libxcb-xkb1, "
+        "libxkbcommon-x11-0, libegl1, libgl1, "
         "libgbm1, libvulkan1, libasound2 | libasound2t64"
     )
     control = package / "DEBIAN" / "control"
