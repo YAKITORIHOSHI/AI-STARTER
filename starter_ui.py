@@ -18,9 +18,19 @@ MUTED = "#a3b0c4"
 ACCENT = "#a8c2ff"
 FOCUS = "#8db1fd"
 SELECTED = "#2a3e60"
+BUBBLE = "#233551"
+CODE_HEADER = "#202b3c"
 ERROR = "#ffb7bd"
 FONT = "Segoe UI" if os.name == "nt" else "Ubuntu Sans"
 MONO = "Consolas" if os.name == "nt" else "Ubuntu Sans Mono"
+
+
+def ellipsize(value, font, width):
+    if font.measure(value) <= width:
+        return value
+    while value and font.measure(value + "…") > width:
+        value = value[:-1]
+    return value.rstrip() + "…"
 
 
 class StarterTheme:
@@ -35,24 +45,23 @@ class StarterTheme:
         self.button("", PANEL, BORDER, "#232e40", TEXT)
         self.button("Send.", "#b4ccff", "#b7cbfb", "#ceddff", "#101a2b", shade="#81a6f5")
         self.button("Quiet.", FIELD, FIELD, "#253146", TEXT, padding=(11, 7))
+        self.button("Inline.", CODE_HEADER, CODE_HEADER, "#364862", TEXT, padding=(7, 3))
         self.button("Nav.", RAIL, RAIL, PANEL, TEXT, anchor="w")
         self.button("Active.Nav.", "#1c2b42", "#364e71", "#253a58", ACCENT, anchor="w")
         self.button("Danger.", "#2a202b", "#503442", "#3d2936", ERROR)
 
         for name, radius, fill in (
             ("Card", 16, PANEL), ("Table", 16, PANEL), ("Composer", 18, PANEL),
-            ("Inset", 12, FIELD), ("Badge", 7, "#233552"),
+            ("Inset", 12, FIELD), ("Bubble", 14, BUBBLE),
         ):
-            edge = fill if name == "Badge" else BORDER
+            edge = fill if name == "Bubble" else BORDER
             # Tk tiles the center of each image. Larger tiles keep resizing the panels fast.
-            center = 7 if name == "Badge" else 96
-            size = (radius * 2 + center, radius * 2 + center)
+            size = (radius * 2 + 96, radius * 2 + 96)
             image = self.plate(size, radius, fill, edge)
             options = (("focus", self.plate(size, radius, fill, FOCUS)),) if name in ("Composer", "Table") else ()
             style.element_create(f"Starter.{name}", "image", image, *options, border=radius + 1, padding=0,
                                  width=1, height=1, sticky="nsew")
             style.layout(f"{name}.TFrame", [(f"Starter.{name}", {"sticky": "nsew"})])
-        style.configure("Badge.TFrame", background=RAIL)
         style.configure("Rail.Card.TFrame", background=RAIL)
         style.configure("Inset.TFrame", background=PANEL)
 
@@ -103,21 +112,22 @@ class StarterTheme:
         style = self.style
         name = prefix + "TButton"
         element = "Starter." + prefix + "button"
-        size = (38, 38)
+        small = prefix == "Inline."
+        size, radius = ((28, 24), 8) if small else ((38, 38), 11)
         style.element_create(
-            element, "image", self.plate(size, 11, fill, edge, shade),
-            ("disabled", self.plate(size, 11, fill, edge) if prefix == "Active.Nav."
-             else self.plate(size, 11, "#191f2a", "#272f3d")),
-            ("pressed", self.plate(size, 11, edge, edge)),
-            ("focus", self.plate(size, 11, fill, FOCUS, shade)),
-            ("active", self.plate(size, 11, hover, edge)),
-            border=12, padding=0, sticky="nsew",
+            element, "image", self.plate(size, radius, fill, edge, shade),
+            ("disabled", self.plate(size, radius, fill, edge) if prefix == "Active.Nav."
+             else self.plate(size, radius, "#191f2a", "#272f3d")),
+            ("pressed", self.plate(size, radius, edge, edge)),
+            ("focus", self.plate(size, radius, fill, FOCUS, shade)),
+            ("active", self.plate(size, radius, hover, edge)),
+            border=radius + 1, padding=0, sticky="nsew",
         )
         style.layout(name, [(element, {"sticky": "nsew", "children": [
             ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]}),
         ]})])
         style.configure(name, background=RAIL if "Nav" in prefix else PANEL,
-                        foreground=ink, anchor=anchor, padding=padding, font=(FONT, 11, "bold"))
+                        foreground=ink, anchor=anchor, padding=padding, font=(FONT, 10 if small else 11, "bold"))
         style.map(name, foreground=[("disabled", MUTED if prefix == "Active.Nav." else "#7b899e")])
 
     def switch(self, prefix, background):
@@ -187,7 +197,7 @@ class StarterTheme:
         style.configure("Treeview.Heading", foreground=MUTED, font=(FONT, 10, "bold"), padding=(14, 8))
         style.map("Treeview", background=[("selected", SELECTED)], foreground=[("selected", TEXT)])
         style.configure("History.Treeview", background=RAIL, fieldbackground=RAIL, rowheight=27,
-                        font=(FONT, 10), borderwidth=0)
+                        font=(FONT, 10), borderwidth=0, indent=10)
 
     def configure_tracks(self):
         style = self.style
@@ -203,6 +213,7 @@ class StarterTheme:
                              border=(4, 3), padding=0)
         style.configure("Horizontal.TProgressbar", background=PANEL)
         style.configure("Header.Horizontal.TProgressbar", background=BG)
+        style.configure("Reading.Vertical.TScrollbar", background=BG)
 
 
 def dialog_surface(parent, title):

@@ -9,9 +9,10 @@ import tkinter as tk
 from unittest.mock import Mock, patch
 
 from chat_history import load_chat
+from chat_view import CodeBlock, MARKDOWN, markdown_spans
 from model_library import read_settings, remember_loaded_model
 from qwen_chat import (
-    CONTEXT_TOKENS, CONTINUE_PROMPT, ChatWindow, LocalModel, MARKDOWN, SKILL_CHARS, chat_messages, markdown_spans,
+    CONTEXT_TOKENS, CONTINUE_PROMPT, ChatWindow, LocalModel, SKILL_CHARS, chat_messages,
     gpu_available, mcu_skills, reference_excerpt, reply_parts, thinking_options,
 )
 
@@ -35,20 +36,20 @@ class ChatTest(unittest.TestCase):
             root.geometry("880x600")
             app.ready = True
             app.open_chat()
-            app.stop_button.state(["!disabled"])
-            app.stop_button.pack(side="left", padx=(0, 7))
+            app.view.set_generating(True)
+            self.addCleanup(app.view.set_generating, False)
             root.update()
 
-            self.assertEqual(app.transcript.winfo_rootx(), app.entry.winfo_rootx())
-            self.assertEqual(app.attach_button.winfo_rooty(), app.action.winfo_rooty())
-            self.assertEqual(app.skill_picker.winfo_width(), app.skill_picker.winfo_reqwidth())
-            self.assertTrue(app.stop_button.winfo_ismapped())
-            self.assertTrue(app.action.winfo_ismapped())
-            self.assertTrue(app.entry_hint.winfo_ismapped())
-            self.assertEqual(app.entry_hint.winfo_y(), app.entry.bbox("1.0")[1])
-            app.entry.insert("1.0", "A new message")
+            self.assertEqual(app.view.transcript.winfo_rootx(), app.view.composer.winfo_rootx())
+            self.assertEqual(app.view.attach_button.winfo_rooty(), app.view.send_button.winfo_rooty())
+            self.assertEqual(app.view.skill_picker.winfo_width(), app.view.skill_picker.winfo_reqwidth())
+            self.assertTrue(app.view.stop_button.winfo_ismapped())
+            self.assertTrue(app.view.send_button.winfo_ismapped())
+            self.assertTrue(app.view.entry_hint.winfo_ismapped())
+            self.assertEqual(app.view.entry_hint.winfo_y(), app.view.entry.bbox("1.0")[1])
+            app.view.entry.insert("1.0", "A new message")
             root.update()
-            self.assertFalse(app.entry_hint.winfo_ismapped())
+            self.assertFalse(app.view.entry_hint.winfo_ismapped())
 
             app.ready, app.cancel = True, Event()
             with patch("qwen_chat.filedialog.askdirectory", return_value=folder) as choose:
@@ -83,7 +84,7 @@ class ChatTest(unittest.TestCase):
                 self.assertEqual(app.model_path, model)
                 self.assertTrue(app.use_gpu.get())
                 self.assertFalse(app.ready)
-                self.assertEqual(app.entry.cget("state"), "disabled")
+                self.assertEqual(app.view.entry.cget("state"), "disabled")
                 schedule.assert_called_once_with(30, app.start_model, app.load_cancel)
 
     def test_inference_device_selection(self):
@@ -171,7 +172,7 @@ class ChatTest(unittest.TestCase):
             app.show_approach.set(False)
             app.attachments.append(Path(folder) / "sample.txt")
             chat_id = app.chat["id"]
-            app.entry.insert("1.0", "First question")
+            app.view.entry.insert("1.0", "First question")
             app.send()
             self.assertFalse(worker.call_args.kwargs["args"][3])
             self.assertEqual(load_chat(history, chat_id)["messages"][0]["files"], ["sample.txt"])
@@ -184,9 +185,9 @@ class ChatTest(unittest.TestCase):
             app.updates.put(("done", ""))
             app.poll()
 
-            app.entry.insert("1.0", "Second question")
+            app.view.entry.insert("1.0", "Second question")
             app.send()
-            app.entry.insert("1.0", "Queued question")
+            app.view.entry.insert("1.0", "Queued question")
             app.send()
             self.assertEqual(load_chat(history, chat_id)["messages"][-1]["status"], "queued")
             app.clear_queue()
@@ -207,9 +208,9 @@ class ChatTest(unittest.TestCase):
             app.open_history()
             self.assertEqual(app.chat_title.get(), "First question")
             self.assertTrue(app.last_turn_used_web)
-            self.assertIn("First answer", app.transcript.get("1.0", "end"))
-            self.assertIn("Web sources", app.transcript.get("1.0", "end"))
-            app.continue_button.invoke()
+            self.assertIn("First answer", app.view.transcript.get("1.0", "end"))
+            self.assertIn("Web sources", app.view.transcript.get("1.0", "end"))
+            app.view.continue_button.invoke()
             app.stop_reply()
             app.updates.put(("text", "A partial continuation"))
             app.updates.put(("done", ""))
@@ -345,8 +346,8 @@ class ChatTest(unittest.TestCase):
         spans = list(markdown_spans(tree.children))
         self.assertIn(("Sample", ("md_title",)), spans)
         self.assertIn(("Plain text.", ()), spans)
-        self.assertIn(("  int ledPin = 13;\n", ("md_code",)), spans)
-        self.assertNotIn("```", "".join(text for text, _ in spans))
+        self.assertIn((CodeBlock("  int ledPin = 13;\n", "cpp"), ("md_code",)), spans)
+        self.assertNotIn("```", "".join(text for text, _ in spans if isinstance(text, str)))
         self.assertEqual(reply_parts(source, finished=True), ("", source))
 
     def test_workspace_excerpts_are_provided_with_relative_paths(self):

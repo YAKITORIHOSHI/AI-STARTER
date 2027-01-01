@@ -24,24 +24,19 @@ import tkinter as tk
 from tkinter import filedialog, font as tkfont, simpledialog, ttk
 from urllib.parse import urlsplit
 
-from markdown_it import MarkdownIt
-from markdown_it.tree import SyntaxTreeNode
-
 from app_updates import UpdatePanel
 from attachments import IMAGE_SUFFIXES, MAX_ATTACHMENTS, read_document, workspace_files
 from chat_history import chat_groups, delete_chat, list_chats, load_chat, new_chat, save_chat
 from chat_routing import CASUAL_MESSAGE, Research, candidate_skills, choose_route, needs_web, skill_descriptions, web_text
+from chat_view import AUTO_SKILL, ChatView
 from model_library import (
     MODEL_SIZES, download_model, library_owns, read_last_model, read_models, read_settings, remember_loaded_model,
     remember_model, remember_setting, uninstall_model,
 )
-from starter_ui import ACCENT, BG, BORDER, ERROR, FIELD, FOCUS, FONT, MONO, MUTED, PANEL, RAIL, SELECTED, TEXT
-from starter_ui import StarterTheme, dialog_surface, present_dialog, show_dialog
+from starter_ui import ACCENT, BG, BORDER, ERROR, FIELD, FOCUS, FONT, MUTED, PANEL, RAIL, TEXT
+from starter_ui import StarterTheme, dialog_surface, ellipsize, present_dialog, show_dialog
 from vision import VISION_PROJECTOR, VISION_SOURCE, VISION_WEIGHTS, vision_messages
 from web_browser import WEB_AVAILABLE, WebPage, browse, message_urls
-
-MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
-
 
 RESOURCE_DIR = Path(__file__).resolve().parent
 VERSION_FILE = RESOURCE_DIR / "APP_VERSION"
@@ -76,8 +71,6 @@ WEB_CHARS = 6600
 WEB_TOKENS = 1800
 ATTACHMENT_TOKENS = 2100
 WORKSPACE_TOKENS = 1000
-CHAT_PADDING = (16, 12)
-AUTO_SKILL = "Auto-select skill"
 ATTACHMENT_PROMPT = "Summarize the attached files."
 MODEL_NAMES = {
     "qwen2.5-coder-7b-instruct-q4_k_m.gguf": "Qwen2.5 Coder 7B Instruct · Q4_K_M",
@@ -106,10 +99,6 @@ class ChatRequest:
     skill: str
     work_directory: Path | None
     reply_index: int
-
-
-def display_name(path):
-    return MODEL_NAMES.get(path.name, path.name)
 
 
 def mcu_skills(project_dir=MCU_FLASHER_DIR):
@@ -223,58 +212,6 @@ def reply_parts(output, finished=False):
                 approach = hold_partial_suffix(approach, closer)
             return approach.strip(), answer.strip()
     return "", reply
-
-
-def markdown_spans(nodes, tags=(), depth=0):
-    for node in nodes:
-        kind = node.type
-        if kind in ("inline", "list_item"):
-            yield from markdown_spans(node.children, tags, depth)
-        elif kind == "paragraph":
-            yield from markdown_spans(node.children, tags, depth)
-            yield ("\n" if node.hidden else "\n\n"), tags
-        elif kind == "heading":
-            size = "md_title" if node.tag in ("h1", "h2") else "md_heading"
-            yield from markdown_spans(node.children, (*tags, size), depth)
-            yield "\n\n", tags
-        elif kind in ("fence", "code_block"):
-            yield node.content, (*tags, "md_code")
-            yield "\n", tags
-        elif kind in ("bullet_list", "ordered_list"):
-            start = int(node.attrs.get("start", 1))
-            for number, item in enumerate(node.children, start):
-                marker = f"{number}." if kind == "ordered_list" else "•"
-                yield f"{'    ' * depth}{marker} ", tags
-                yield from markdown_spans(item.children, tags, depth + 1)
-            if depth == 0:
-                yield "\n", tags
-        elif kind == "table":
-            rows = [
-                ["".join(text for text, _ in markdown_spans(cell.children)) for cell in row.children]
-                for section in node.children for row in section.children
-            ]
-            widths = [max(map(len, column)) for column in zip(*rows)]
-            for number, row in enumerate(rows):
-                cells = (cell.ljust(width) for cell, width in zip(row, widths))
-                yield "  │  ".join(cells).rstrip() + "\n", (*tags, "md_table")
-                if number == 0:
-                    yield "──┼──".join("─" * width for width in widths) + "\n", (*tags, "md_table")
-            yield "\n", tags
-        elif kind in ("blockquote", "strong", "em", "s"):
-            yield from markdown_spans(node.children, (*tags, f"md_{kind}"), depth)
-        elif kind == "link":
-            yield from markdown_spans(node.children, (*tags, "md_link"), depth)
-            url = node.attrs["href"]
-            if not (len(node.children) == 1 and node.children[0].content == url):
-                yield f" ({url})", (*tags, "notice")
-        elif kind == "code_inline":
-            yield node.content, (*tags, "md_inline_code")
-        elif kind in ("softbreak", "hardbreak"):
-            yield "\n", tags
-        elif kind == "hr":
-            yield "────────────────────\n\n", (*tags, "notice")
-        else:
-            yield node.content, tags
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -806,8 +743,6 @@ class ChatWindow:
         self.work_directory = None
         self.pending = deque()
         self.chat = new_chat()
-        self.replies = []
-        self.continue_button = None
         self.cancel = None
         self.closing = False
         self.updates = SimpleQueue()
@@ -830,7 +765,6 @@ class ChatWindow:
         instructions = settings.get("custom_instructions", "")
         self.custom_instructions = instructions[:MAX_INSTRUCTION_CHARS] if isinstance(instructions, str) else ""
         self.model_device = tk.StringVar(root)
-        self.queue_status = tk.StringVar(root)
 
         root.title("AI Starter")
         root.geometry("1200x790")
@@ -844,9 +778,10 @@ class ChatWindow:
         rail = self.build_navigation()
         self.workspace = tk.Frame(root, bg=BG)
         self.workspace.grid(row=0, column=1, sticky="nsew")
-        self.workspace.columnconfigure(0, weight=1)
-        self.workspace.rowconfigure(1, weight=1)
-        self.build_chat()
+        self.view = ChatView(self.workspace, self.chat_title, self.status, self.show_approach, self.skills,
+                             send=self.send, stop=self.stop_reply, attach=self.attach_files,
+                             remove_attachment=self.remove_attachment, clear_queue=self.clear_queue,
+                             continue_reply=self.continue_reply)
         self.restore_transcript()
         self.build_setup()
         self.refresh_history()
@@ -863,20 +798,14 @@ class ChatWindow:
         rail.pack_propagate(False)
         tk.Frame(rail, bg=BORDER, width=1).place(relx=1, x=-1, relheight=1)
         brand = tk.Frame(rail, bg=RAIL)
-        brand.pack(fill="x", padx=18, pady=(25, 26))
+        brand.pack(fill="x", padx=18, pady=(19, 20))
         icon_file = RESOURCE_DIR / "assets" / "ai-starter.png"
         if icon_file.is_file():
             icon = tk.PhotoImage(file=icon_file)
             self.icon = icon.subsample(max(1, icon.width() // 40))
             self.root.iconphoto(True, icon, self.icon)
             tk.Label(brand, image=self.icon, bg=RAIL, borderwidth=0).pack(side="left", padx=(0, 9))
-        brand_text = tk.Frame(brand, bg=RAIL)
-        brand_text.pack(side="left")
-        tk.Label(brand_text, text="AI Starter", bg=RAIL, fg=TEXT,
-                 font=(FONT, 18, "bold")).pack(anchor="w")
-        badge = ttk.Frame(brand_text, style="Badge.TFrame", padding=(6, 1))
-        badge.pack(anchor="w", pady=(2, 0))
-        tk.Label(badge, text="BETA", bg="#233552", fg=ACCENT, font=(FONT, 8, "bold")).pack()
+        tk.Label(brand, text="AI Starter", bg=RAIL, fg=TEXT, font=(FONT, 16, "bold")).pack(side="left")
         self.new_button = ttk.Button(rail, text="+  New chat", command=self.new_chat, style="Nav.TButton")
         self.new_button.pack(fill="x", padx=14, pady=(0, 3))
         self.models_button = ttk.Button(rail, text="Model library", command=self.select_model, style="Nav.TButton")
@@ -906,10 +835,18 @@ class ChatWindow:
         self.history_list = ttk.Treeview(history, show="tree", selectmode="browse", style="History.Treeview")
         self.history_list.column("#0", width=160, minwidth=80, stretch=True)
         self.history_list.tag_configure("group", foreground=MUTED)
+        self.history_font = tkfont.Font(root=self.root, font=(FONT, 10))
         history_scroll = ttk.Scrollbar(history, orient="vertical", command=self.history_list.yview)
-        history_scroll.pack(side="right", fill="y")
-        self.history_list.configure(yscrollcommand=history_scroll.set)
         self.history_list.pack(side="left", fill="both", expand=True)
+
+        def scroll_history(first, last):
+            history_scroll.set(first, last)
+            if float(first) == 0 and float(last) == 1:
+                history_scroll.pack_forget()
+            elif not history_scroll.winfo_manager():
+                history_scroll.pack(side="right", fill="y", before=self.history_list)
+
+        self.history_list.configure(yscrollcommand=scroll_history)
         self.history_list.bind("<<TreeviewSelect>>", self.open_history)
         self.history_list.bind("<F2>", self.rename_history)
         self.history_list.bind("<Delete>", self.delete_history)
@@ -930,150 +867,6 @@ class ChatWindow:
         trace = self.model_device.trace_add("write", show_device)
         device.bind("<Destroy>", lambda _: self.model_device.trace_remove("write", trace))
         return rail
-
-    def build_chat(self):
-        header = tk.Frame(self.workspace, bg=BG)
-        header.grid(row=0, column=0, sticky="ew", padx=31, pady=(23, 18))
-        activity = tk.Frame(header, bg=BG)
-        activity.pack(side="right")
-        tk.Label(header, textvariable=self.chat_title, bg=BG, fg=TEXT, anchor="w",
-                 font=(FONT, 14, "bold")).pack(side="left", fill="x", expand=True)
-        self.activity_bar = ttk.Progressbar(activity, length=62, mode="indeterminate",
-                                            style="Header.Horizontal.TProgressbar")
-        tk.Label(activity, textvariable=self.status, bg=BG, fg=MUTED, font=(FONT, 10)).pack(side="right")
-
-        conversation = ttk.Frame(self.workspace, style="Card.TFrame", padding=CHAT_PADDING)
-        conversation.grid(row=1, column=0, sticky="nsew", padx=31)
-        conversation.rowconfigure(0, weight=1)
-        conversation.columnconfigure(0, weight=1)
-        scrollbar = ttk.Scrollbar(conversation, orient="vertical")
-        scrollbar.grid(row=0, column=1, sticky="ns", padx=(8, 0), pady=3)
-
-        def scroll(first, last):
-            scrollbar.set(first, last)
-            if float(first) == 0 and float(last) == 1:
-                scrollbar.grid_remove()
-            else:
-                scrollbar.grid()
-
-        self.transcript = tk.Text(
-            conversation, wrap="word", bg=PANEL, fg=TEXT, font=(FONT, 12), padx=2, pady=6,
-            borderwidth=0, highlightthickness=0, state="disabled", takefocus=True,
-            yscrollcommand=scroll, selectbackground=SELECTED, selectforeground=TEXT, spacing2=3,
-        )
-        self.transcript.grid(row=0, column=0, sticky="nsew")
-        scrollbar.configure(command=self.transcript.yview)
-        self.transcript.tag_configure("heading", foreground=ACCENT, font=(FONT, 11, "bold"), spacing1=9, spacing3=4)
-        self.transcript.tag_configure("user_heading", foreground=TEXT, font=(FONT, 11, "bold"), spacing1=9, spacing3=4)
-        self.transcript.tag_configure("welcome", foreground=TEXT, font=(FONT, 21, "bold"), spacing1=14, spacing3=7)
-        self.transcript.tag_configure("approach_heading", foreground=ACCENT, font=(FONT, 10, "bold"),
-                                      lmargin1=13, spacing1=7, spacing3=3)
-        self.transcript.tag_configure("approach", foreground=MUTED, lmargin1=13, lmargin2=13, rmargin=13)
-        self.show_approach.trace_add("write", self.toggle_thinking)
-        self.transcript.tag_configure("notice", foreground=MUTED)
-        self.transcript.tag_configure("error", foreground=ERROR)
-        self.transcript.tag_configure("md_title", foreground=TEXT, font=(FONT, 18, "bold"))
-        self.transcript.tag_configure("md_heading", foreground=TEXT, font=(FONT, 14, "bold"))
-        self.transcript.tag_configure("md_strong", font=(FONT, 12, "bold"))
-        self.transcript.tag_configure("md_em", font=(FONT, 12, "italic"))
-        self.transcript.tag_configure("md_s", overstrike=True)
-        self.transcript.tag_configure("md_link", foreground=ACCENT, underline=True)
-        self.transcript.tag_configure("md_blockquote", foreground=MUTED, lmargin1=18, lmargin2=18)
-        mono = (MONO, 12)
-        self.transcript.tag_configure("md_inline_code", font=mono, background=FIELD, foreground=ACCENT)
-        self.transcript.tag_configure("md_code", font=mono, background=FIELD, foreground="#d7e5ff",
-                                      lmargin1=13, lmargin2=13, rmargin=10, spacing2=2)
-        self.transcript.tag_configure("md_table", font=mono, lmargin1=12, lmargin2=12)
-        self.transcript.tag_raise("sel")
-
-        self.build_composer()
-
-    def build_composer(self):
-        composer = ttk.Frame(self.workspace, style="Composer.TFrame", padding=CHAT_PADDING)
-        composer.grid(row=2, column=0, sticky="ew", padx=31, pady=(12, 0))
-        composer.columnconfigure(0, weight=1)
-        skill_row = tk.Frame(composer, bg=PANEL)
-        skill_row.grid(row=2, column=0, sticky="w")
-        self.attach_button = ttk.Button(skill_row, text="Attach files", command=self.attach_files, style="Quiet.TButton")
-        self.attach_button.pack(side="left", padx=(0, 7))
-        self.skill_picker = ttk.Combobox(
-            skill_row, values=(AUTO_SKILL, "No skill", *self.skills), state="readonly" if self.skills else "disabled",
-            width=15, height=14, font=(FONT, 10),
-        )
-        self.skill_picker.set(AUTO_SKILL if self.skills else "Skills unavailable")
-        self.skill_picker.pack(side="left")
-        self.attachment_row = ttk.Frame(composer, style="Inset.TFrame", padding=(9, 5))
-        self.attachment_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
-        self.attachment_list = tk.Listbox(
-            self.attachment_row, selectmode="extended", exportselection=False, bg=FIELD, fg=TEXT,
-            selectbackground=SELECTED, font=(FONT, 10), borderwidth=0, highlightthickness=1,
-            highlightbackground=FIELD, highlightcolor=FOCUS, activestyle="dotbox",
-        )
-        self.attachment_list.pack(side="left", fill="x", expand=True)
-        attachment_scroll = ttk.Scrollbar(self.attachment_row, orient="vertical", command=self.attachment_list.yview)
-        self.attachment_list.configure(yscrollcommand=attachment_scroll.set)
-        attachment_scroll.pack(side="left", fill="y")
-        self.remove_files_button = ttk.Button(self.attachment_row, text="Remove selected",
-                                              command=self.remove_attachments, style="Quiet.TButton")
-        self.remove_files_button.pack(side="right", padx=(8, 0))
-        self.attachment_row.grid_remove()
-        self.entry = tk.Text(
-            composer, height=3, wrap="word", undo=True, bg=PANEL, fg=TEXT, insertbackground=TEXT,
-            selectbackground=SELECTED, font=(FONT, 12), padx=2, pady=6, borderwidth=0, highlightthickness=0,
-        )
-        self.entry.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
-        self.entry_hint = tk.Label(self.entry, text="Write a message", bg=PANEL, fg=MUTED, font=(FONT, 12),
-                                   borderwidth=0, highlightthickness=0, padx=0, pady=0)
-        self.entry_hint.bind("<Button-1>", lambda _: self.entry.focus_set())
-        self.entry.bind("<<Modified>>", self.update_entry_hint)
-        self.entry.bind("<FocusIn>", lambda _: composer.state(["focus"]))
-        self.entry.bind("<FocusOut>", lambda _: composer.state(["!focus"]))
-        self.entry.bind("<Return>", self.send)
-        self.entry.bind("<KP_Enter>", self.send)
-        self.entry.bind("<Shift-Return>", self.newline)
-        footer = tk.Frame(self.workspace, bg=BG)
-        footer.grid(row=3, column=0, sticky="ew", padx=31, pady=(7, 14))
-        thinking = ttk.Menubutton(footer, text="Thinking")
-        choices = tk.Menu(thinking, tearoff=False, bg=FIELD, fg=TEXT, activebackground=SELECTED,
-                          activeforeground=TEXT, selectcolor=FOCUS, font=(FONT, 10), borderwidth=0)
-        choices.add_radiobutton(label="Show thinking", variable=self.show_approach, value=True)
-        choices.add_radiobutton(label="Hide thinking", variable=self.show_approach, value=False)
-        thinking.configure(menu=choices)
-        thinking.pack(side="left")
-        self.send_actions = tk.Frame(composer, bg=PANEL)
-        self.send_actions.grid(row=2, column=1, sticky="e")
-        self.stop_button = ttk.Button(self.send_actions, text="Stop", command=self.stop_reply, style="Danger.TButton")
-        self.stop_button.state(["disabled"])
-        self.action = ttk.Button(self.send_actions, text="Send", command=self.send, style="Send.TButton", width=8)
-        self.action.pack(side="right")
-
-        def fit_tools(_event):
-            required = skill_row.winfo_reqwidth() + self.send_actions.winfo_reqwidth() + 2 * CHAT_PADDING[0] + 4
-            stack = composer.winfo_width() < required
-            row = 3 if stack else 2
-            if int(self.send_actions.grid_info()["row"]) != row:
-                self.send_actions.grid_configure(row=row)
-                skill_row.grid_configure(columnspan=2 if stack else 1)
-
-        composer.bind("<Configure>", fit_tools)
-        self.send_actions.bind("<Configure>", fit_tools)
-        self.queue_row = tk.Frame(composer, bg=PANEL)
-        self.queue_row.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(9, 0))
-        tk.Label(self.queue_row, textvariable=self.queue_status, bg=PANEL, fg=ACCENT,
-                 font=(FONT, 10)).pack(side="left")
-        ttk.Button(self.queue_row, text="Clear queue", command=self.clear_queue, style="Quiet.TButton").pack(side="right")
-        self.queue_row.grid_remove()
-        tk.Label(footer, text="Enter to send     Shift+Enter for a new line",
-                 bg=BG, fg=MUTED, font=(FONT, 9)).pack(side="right")
-        self.update_entry_hint()
-
-    def update_entry_hint(self, _event=None):
-        if self.entry.get("1.0", "end-1c"):
-            self.entry_hint.place_forget()
-        else:
-            self.entry_hint.place(x=int(self.entry.cget("padx")) + 2, y=int(self.entry.cget("pady")), bordermode="outside")
-        if self.entry.edit_modified():
-            self.entry.edit_modified(False)
 
     def can_restart(self):
         return self.cancel is None and self.download_cancel is None and (
@@ -1174,11 +967,7 @@ class ChatWindow:
             card.place(x=31, y=24, relwidth=1, width=-62, relheight=1, height=-45)
         else:
             card.place(relx=0.5, rely=0.5, anchor="center")
-        self.entry.configure(state="disabled")
-        self.attach_button.state(["disabled"])
-        self.remove_files_button.state(["disabled"])
-        self.skill_picker.configure(state="disabled")
-        self.action.state(["disabled"])
+        self.view.set_available(False, bool(self.skills))
         self.update_history_controls()
         self.models_button.configure(style="Active.Nav.TButton")
         self.models_button.state(["disabled"])
@@ -1357,18 +1146,13 @@ class ChatWindow:
 
     def open_chat(self):
         self.setup.place_forget()
-        available = ["!disabled"] if self.ready else ["disabled"]
-        self.entry.configure(state="normal" if self.ready else "disabled")
-        self.attach_button.state(available)
-        self.remove_files_button.state(available)
-        self.skill_picker.configure(state="readonly" if self.ready and self.skills else "disabled")
-        self.action.state(available)
+        self.view.set_available(self.ready, bool(self.skills))
         self.update_history_controls()
         self.models_button.configure(style="Nav.TButton")
         self.models_button.state(["!disabled"])
         self.status.set("Ready" if self.ready else "Choose a model")
         if self.ready:
-            self.entry.focus_set()
+            self.view.entry.focus_set()
         self.start_next()
 
     def load_model(self, _event=None):
@@ -1539,63 +1323,9 @@ class ChatWindow:
             self.closing = True
             self.stop_reply()
 
-    def write(self, *parts, follow=False):
-        follow = follow or self.transcript.yview()[1] >= 0.99
-        self.transcript.configure(state="normal")
-        for text, tag in parts:
-            self.transcript.insert("end", text, (tag,) if tag else ())
-        self.transcript.configure(state="disabled")
-        if follow:
-            self.transcript.see("end")
-
-    def clear_transcript(self):
-        self.remove_continue_button()
-        for index in range(len(self.replies)):
-            self.transcript.mark_unset(f"reply-{index}-start", f"reply-{index}-end")
-        self.replies.clear()
-        self.transcript.configure(state="normal")
-        self.transcript.delete("1.0", "end")
-        self.transcript.configure(state="disabled")
-
-    def render_reply(self, index):
-        tree = SyntaxTreeNode(MARKDOWN.parse(self.replies[index]))
-        spans = list(markdown_spans(tree.children))
-        while spans and not spans[-1][0].strip():
-            spans.pop()
-        if spans and "md_code" not in spans[-1][1]:
-            last, tags = spans[-1]
-            spans[-1] = last.rstrip("\n"), tags
-        start, end = f"reply-{index}-start", f"reply-{index}-end"
-        follow = self.transcript.yview()[1] >= 0.99
-        self.transcript.configure(state="normal")
-        self.transcript.delete(start, end)
-        self.transcript.mark_gravity(end, "right")
-        for value, tags in spans:
-            self.transcript.insert(end, value, tags)
-        self.transcript.mark_gravity(end, "left")
-        self.transcript.configure(state="disabled")
-        if follow:
-            self.transcript.see("end")
-
-    def remove_continue_button(self):
-        if self.continue_button is not None:
-            self.continue_button.destroy()
-            self.continue_button = None
-
-    def offer_continuation(self):
-        self.continue_button = ttk.Button(self.transcript, text="Continue", command=self.continue_reply,
-                                          style="Quiet.TButton")
-        self.transcript.configure(state="normal")
-        self.transcript.window_create("end-1c", window=self.continue_button, padx=5)
-        self.transcript.configure(state="disabled")
-
     def continue_reply(self):
         if self.ready and self.cancel is None and not self.pending:
             self.queue_request(CONTINUE_PROMPT, (), "No skill", None)
-
-    def newline(self, _event):
-        self.entry.insert("insert", "\n")
-        return "break"
 
     def choose_workspace(self):
         folder = filedialog.askdirectory(parent=self.root, title="Choose a workspace folder", mustexist=True,
@@ -1635,40 +1365,22 @@ class ChatWindow:
             show_dialog(self.root, "Attachment limit", f"Choose up to {MAX_ATTACHMENTS} files per message.")
             return
         self.attachments = paths
-        self.update_attachments()
-        self.entry.focus_set()
+        self.view.set_attachments(self.attachments)
+        self.view.entry.focus_set()
 
-    def update_attachments(self):
-        self.attachment_list.delete(0, "end")
-        if not self.attachments:
-            self.attachment_row.grid_remove()
-            return
-        for path in self.attachments:
-            self.attachment_list.insert("end", path.name)
-        self.attachment_list.configure(height=min(len(self.attachments), 3))
-        self.attachment_list.selection_set("end")
-        self.attachment_list.see("end")
-        self.attachment_row.grid()
-
-    def remove_attachments(self):
-        for index in reversed(self.attachment_list.curselection()):
-            del self.attachments[index]
-        self.update_attachments()
-
-    def toggle_thinking(self, *_):
-        hidden = not self.show_approach.get()
-        self.transcript.tag_configure("approach_heading", elide=hidden)
-        self.transcript.tag_configure("approach", elide=hidden)
+    def remove_attachment(self, path):
+        self.attachments.remove(path)
+        self.view.set_attachments(self.attachments)
+        self.view.entry.focus_set()
 
     def update_queue(self):
         count = len(self.pending)
         if count:
             preview = " ".join(self.pending[0].question.split())
             preview = preview if len(preview) <= 50 else preview[:47] + "…"
-            self.queue_status.set(f"{count} queued  ·  {preview}")
-            self.queue_row.grid()
+            self.view.set_queue(count, preview)
         else:
-            self.queue_row.grid_remove()
+            self.view.set_queue(0)
 
     def clear_queue(self):
         if self.pending:
@@ -1690,7 +1402,7 @@ class ChatWindow:
                 continue
             group = self.history_list.insert("", "end", text=label, open=True, tags=("group",))
             for chat_id, title in entries:
-                self.history_list.insert(group, "end", iid=chat_id, text=title)
+                self.history_list.insert(group, "end", iid=chat_id, text=ellipsize(title, self.history_font, 146))
         chat_id = self.chat["id"]
         self.history_list.yview_moveto(scroll)
         if self.history_list.exists(chat_id):
@@ -1712,7 +1424,7 @@ class ChatWindow:
         self.chat["context"] = {"summary": self.summary, "turns": self.turns}
         try:
             save_chat(HISTORY_DIR, self.chat)
-        except (OSError, RuntimeError, ValueError, RecursionError) as error:
+        except (OSError, RuntimeError, ValueError) as error:
             self.history_error.set(f"Could not save chat. {error}")
             return False
         self.history_error.set("")
@@ -1767,17 +1479,15 @@ class ChatWindow:
     def switch_chat(self, chat):
         self.clear_queue()
         self.attachments.clear()
-        self.update_attachments()
-        self.entry.configure(state="normal")
-        self.entry.delete("1.0", "end")
-        self.entry.edit_reset()
+        self.view.set_attachments(self.attachments)
+        self.view.clear_draft()
         self.chat = chat
         self.history_error.set("")
         self.restore_transcript()
         self.open_chat()
 
     def restore_transcript(self):
-        self.clear_transcript()
+        self.view.clear_transcript()
         self.chat_title.set(self.chat["title"])
         self.summary = self.chat["context"]["summary"]
         self.turns = [tuple(turn) for turn in self.chat["context"]["turns"]]
@@ -1789,21 +1499,20 @@ class ChatWindow:
         self.research = Research(latest.get("topic", ""), latest.get("query", ""), pages)
         self.last_turn_used_web = bool(pages)
         if self.empty:
-            self.write(("Start a conversation\n", "welcome"),
-                       ("Ask a question, paste code, or attach files.", "notice"))
+            self.view.write(("Start a conversation\n", "welcome"))
         for message in messages:
             if message["role"] == "user":
-                self.write_user(message)
+                self.view.write_user(message)
                 continue
+            self.view.begin_reply()
             if message.get("skill"):
-                self.write((f'Skill · {message["skill"]}\n\n', "notice"))
-            self.write_sources(message)
+                self.view.write((f'Skill · {message["skill"]}\n\n', "notice"))
+            self.view.write_sources(message)
             for notice in message.get("notices", ()):
-                self.write((notice + "\n\n", "notice"))
-            self.shown_approach = self.shown_answer = ""
-            self.show_reply(message.get("approach", ""), message["content"], message.get("model", "Assistant"))
-            self.finish_transcript(message, can_continue=message is messages[-1])
-        self.transcript.see("end")
+                self.view.write((notice + "\n\n", "notice"))
+            self.view.show_reply(message, final=True)
+            self.view.finish_reply(message, can_continue=message is messages[-1])
+        self.view.transcript.see("end")
 
     def new_chat(self, _event=None):
         if self.can_restart():
@@ -1812,17 +1521,16 @@ class ChatWindow:
         return "break"
 
     def send(self, _event=None):
-        question = self.entry.get("1.0", "end-1c")
-        if (not self.ready or self.entry.cget("state") != "normal"
+        question = self.view.entry.get("1.0", "end-1c")
+        if (not self.ready or self.view.entry.cget("state") != "normal"
                 or (not question.strip() and not self.attachments)):
             return "break"
         if not question.strip():
             question = ATTACHMENT_PROMPT
-        files, skill, folder = tuple(self.attachments), self.skill_picker.get(), self.work_directory
-        self.entry.delete("1.0", "end")
-        self.entry.edit_reset()
+        files, skill, folder = tuple(self.attachments), self.view.skill_picker.get(), self.work_directory
+        self.view.clear_draft()
         self.attachments.clear()
-        self.update_attachments()
+        self.view.set_attachments(self.attachments)
         self.queue_request(question, files, skill, folder)
         return "break"
 
@@ -1849,17 +1557,18 @@ class ChatWindow:
             return
         request = self.pending.popleft()
         self.update_queue()
-        self.remove_continue_button()
         if self.empty:
             self.empty = False
-            self.clear_transcript()
+            self.view.clear_transcript()
+        else:
+            self.view.begin_reply()
         skill_path = self.skills.get(request.skill)
         messages = self.chat["messages"]
         self.active_reply = messages[request.reply_index]
-        self.write_user(messages[request.reply_index - 1], follow=True)
+        self.view.write_user(messages[request.reply_index - 1])
 
         self.question = request.question
-        self.output = self.shown_approach = self.shown_answer = self.error = self.finish_reason = ""
+        self.output = self.error = self.finish_reason = ""
         self.compacting = False
         self.web_activity = ""
         self.started = time.monotonic()
@@ -1870,10 +1579,7 @@ class ChatWindow:
             self.persist_chat()
         self.models_button.state(["disabled"])
         self.gpu_button.state(["disabled"])
-        self.stop_button.state(["!disabled"])
-        self.stop_button.pack(side="left", padx=(0, 7))
-        self.activity_bar.pack(side="right", padx=(0, 10))
-        self.activity_bar.start(18)
+        self.view.set_generating(True)
         self.status.set("Preparing reply…")
         threading.Thread(
             target=self.model.generate,
@@ -1894,59 +1600,8 @@ class ChatWindow:
     def stop_reply(self):
         if self.cancel is not None:
             self.cancel.set()
-            self.stop_button.state(["disabled"])
+            self.view.stop_button.state(["disabled"])
             self.model.interrupt()
-
-    def write_user(self, message, follow=False):
-        skill = f'Skill · {message["skill"]}\n' if message.get("skill") else ""
-        files = ("Files · " + ", ".join(message["files"]) + "\n") if message.get("files") else ""
-        self.write(("You\n", "user_heading"), (skill, "notice"), (files, "notice"),
-                   (message["content"] + "\n\n", ""), follow=follow)
-
-    def write_sources(self, message):
-        if message.get("sources"):
-            sources = [(f"[{index}] {title}\n{url}\n", "notice")
-                       for index, (title, url) in enumerate(message["sources"], 1)]
-            label = "Earlier web sources\n" if message.get("reused_sources") else "Web sources\n"
-            self.write((label, "heading"), *sources, ("\n", ""))
-
-    def show_reply(self, approach, answer, model):
-        if approach != self.shown_approach:
-            if not self.shown_approach:
-                self.write(("Approach\n", "approach_heading"))
-            self.write((approach[len(self.shown_approach):], "approach"))
-            self.shown_approach = approach
-        if answer != self.shown_answer:
-            if not self.shown_answer:
-                gap = "\n\n" if self.shown_approach else ""
-                self.write((gap, "approach"), (model + "\n", "heading"))
-                index = len(self.replies)
-                for edge in ("start", "end"):
-                    mark = f"reply-{index}-{edge}"
-                    self.transcript.mark_set(mark, "end-1c")
-                    self.transcript.mark_gravity(mark, "left")
-                self.replies.append("")
-            self.replies[-1] = answer
-            self.render_reply(len(self.replies) - 1)
-            self.shown_answer = answer
-
-    def finish_transcript(self, reply, can_continue=False):
-        status = reply.get("status")
-        if status == "error":
-            self.write(("\n" + reply.get("error", "The reply failed."), "error"))
-        elif status == "stopped":
-            self.write(("\nStopped", "notice"))
-        elif status == "queued":
-            self.write(("Queued when this chat closed.", "notice"))
-        elif status == "pending":
-            self.write(("The app closed before this reply finished.", "notice"))
-        elif status == "length":
-            self.write(("\n\nReply reached the context limit. ", "notice"))
-            if can_continue:
-                self.offer_continuation()
-        elif not reply["content"]:
-            self.write(("\nThe model ended before giving an answer.", "notice"))
-        self.write(("\n\n", ""))
 
     def poll(self):
         finished = False
@@ -1961,7 +1616,7 @@ class ChatWindow:
                 self.web_activity = value
             elif event == "skill_selected":
                 self.active_reply["skill"] = value
-                self.write((f"Skill · {value}\n\n", "notice"))
+                self.view.write((f"Skill · {value}\n\n", "notice"))
             elif event == "research":
                 self.research = value
             elif event == "web_sources":
@@ -1970,7 +1625,7 @@ class ChatWindow:
                 reused, pages = value
                 self.active_reply.update(sources=pages, reused_sources=reused,
                                          topic=self.research.topic, query=self.research.query)
-                self.write_sources(self.active_reply)
+                self.view.write_sources(self.active_reply)
             elif event == "compacting":
                 self.compacting = True
             elif event == "compacted":
@@ -1979,10 +1634,10 @@ class ChatWindow:
                 noun = "turn" if count == 1 else "turns"
                 notice = f"Compacted {count} earlier {noun} into a conversation summary."
                 self.active_reply["notices"].append(notice)
-                self.write((notice + "\n\n", "notice"))
+                self.view.write((notice + "\n\n", "notice"))
             elif event == "notice":
                 self.active_reply["notices"].append(value)
-                self.write((value + "\n\n", "notice"))
+                self.view.write((value + "\n\n", "notice"))
             elif event == "error":
                 self.error = value
             elif event == "finish_reason":
@@ -1991,7 +1646,8 @@ class ChatWindow:
                 finished = True
 
         approach, answer = reply_parts(self.output, finished)
-        self.show_reply(approach, answer, self.active_reply["model"])
+        self.active_reply.update(content=answer, approach=approach)
+        self.view.show_reply(self.active_reply, final=finished)
 
         elapsed = time.monotonic() - self.started
         if finished:
@@ -2005,18 +1661,15 @@ class ChatWindow:
                 status = "length"
             else:
                 status = "done"
-            self.active_reply.update(content=answer, approach=approach, status=status, error=self.error)
-            self.finish_transcript(self.active_reply, can_continue=not self.pending)
+            self.active_reply.update(status=status, error=self.error)
+            self.view.finish_reply(self.active_reply, can_continue=not self.pending)
             self.status.set(f"Ready  ·  {elapsed:.1f} s")
             self.cancel = None
             self.persist_chat()
             if self.closing:
                 self.root.destroy()
                 return
-            self.activity_bar.stop()
-            self.activity_bar.pack_forget()
-            self.stop_button.state(["disabled"])
-            self.stop_button.pack_forget()
+            self.view.set_generating(False)
             self.update_history_controls()
             self.models_button.state(["!disabled"])
             self.gpu_button.state(["!disabled"])
