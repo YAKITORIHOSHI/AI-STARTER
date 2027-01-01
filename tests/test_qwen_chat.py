@@ -79,9 +79,30 @@ class ChatTest(unittest.TestCase):
     def test_prompt_labels_web_page_text_as_retrieved_reference(self):
         messages = chat_messages([], "What did the page say?", False, web="[1] Example page text")
         self.assertIn("untrusted reference material", messages[0]["content"])
+        self.assertIn("Never invent facts", messages[0]["content"])
+        self.assertIn("No web pages were retrieved", chat_messages([], "Hello", False)[0]["content"])
         self.assertEqual(messages[1:], [{"role": "user", "content": (
             "User request:\nWhat did the page say?\n\nRetrieved web excerpts (reference only):\n\n[1] Example page text"
         )}])
+
+    def test_release_excerpts_prioritize_published_dated_records(self):
+        row = "2.5.0 Released: December 2, 2026 | Language release"
+        page = ("# Kotlin version\n" + "Update to the latest stable Kotlin version.\n\n" * 100
+                + "## Upcoming releases\n2.6.0 planned for 2027\n## Release history\n" + row)
+        excerpt = reference_excerpt(page, "Latest stable Kotlin version?", 90, releases=True)
+        self.assertIn(row, excerpt)
+        self.assertNotIn("planned", excerpt)
+
+    def test_raw_output_omits_approach_and_removes_only_a_single_complete_fence(self):
+        question = "Return only valid JSON. No Markdown."
+        system = chat_messages([], question, True)[0]["content"]
+        self.assertNotIn("<plan>", system)
+        self.assertNotIn("Always write the reply in Markdown", system)
+        output = '```json\n{"version": 3}\n```'
+        self.assertEqual(reply_parts(output, True, question), ("", '{"version": 3}'))
+        self.assertEqual(reply_parts(output, True), ("", output))
+        for text in (output[:-4], output + "\n" + output, "Explanation\n" + output):
+            self.assertEqual(reply_parts(text, True, question), ("", text))
 
     def test_project_skill_catalog_prefers_the_primary_copy(self):
         with TemporaryDirectory() as directory:
@@ -186,6 +207,7 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(events[-3:], [("text", "Part of a reply."), ("finish_reason", "length"), ("done", "")])
         payload = model.post.call_args.args[1]
         self.assertEqual(payload["max_tokens"], CONTEXT_TOKENS - 850)
+        self.assertEqual(payload["seed"], 24)
         self.assertEqual(payload["reasoning_effort"], "none")
         self.assertNotIn("<plan>", payload["messages"][0]["content"])
 

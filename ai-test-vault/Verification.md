@@ -1,5 +1,12 @@
 # Verification
 
+## AI Starter 0.5.4
+
+- On Linux, all 79 tests passed with `.venv/bin/python -B -m unittest discover -s tests` and with `QT_QPA_PLATFORM=xcb xvfb-run -a` before the same command. Xvfb required a session that could connect to the virtual display.
+- The source Qt app used the existing Qwen2.5 Coder 7B Q4_K_M with CUDA llama-server b12977, 29/29 layers on GPU, and temporary history. An Arduino UNO R4 WiFi search saved three sources. After reopening the chat, “Source?” returned those exact URLs. After reopening again, “Tell me more” loaded the page text and gave additional board details.
+- Using the installed Vulkan runtime with the source worker and the same model, a Kotlin lookup initially returned an older version despite retrieving the release history. After prioritizing dated rows, the response matched the published entry and date in [Kotlin release history](https://kotlinlang.org/docs/releases.html). Two identical raw JSON requests produced the same valid JSON after final reply formatting. These checks cover this model and runtime combination. Results can change with the available pages.
+- The source worker with Qwen2.5 Coder 7B Q4_K_M, Vulkan b12977 and the packaged Wigolo binary tested “Can you search the full specs of an ESP32S3-OCTAL with 44pins?” with Thinking enabled. The original search missed the product family. A generic pinout page also mentioned both Octal and 44 pins, so the revised matcher checks the model name in the heading. The rerun returned two Espressif sources, summarized the chip and explicitly marked the exact board unverified.
+
 ## AI Starter 0.5.3
 
 - All 69 tests passed on Ubuntu and Windows in the [release workflow](https://github.com/YAKITORIHOSHI/AI-STARTER/actions/runs/53185787337). Ubuntu also passed the X11 tests. GitHub published both platform installers after checking the Debian app launch and the Windows install and relaunch.

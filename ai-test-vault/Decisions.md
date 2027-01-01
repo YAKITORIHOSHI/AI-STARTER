@@ -2,15 +2,19 @@
 
 ## Python decides when to look up web information
 
-`needs_web` permits an explicit lookup, a request to read a URL, a freshness signal, or a clear follow-up immediately after a lookup. A follow-up reuses verified pages or retries the previous search when it found none. The planner can write a query and select a relevant project skill. The gate keeps greetings, local work, and calculations offline by default. Offline wording takes precedence.
+`needs_web` permits an explicit lookup, a request to read a URL, a freshness signal, or a clear follow-up immediately after a lookup. Python extracts explicit search terms so the model cannot replace the requested subject. For freshness requests the planner may propose keywords that preserve the subject. It can also select a relevant project skill. The gate keeps greetings, local work, and calculations offline by default. Offline wording takes precedence.
 
-Short prompts such as “on the internet” request a fresh lookup on the previous topic. The renderer shows the resulting sources or the lookup failure from the app.
+Short prompts such as “on the internet” and “try again” repeat a lookup. A follow-up reuses verified pages or retries a failed search. “Source?” returns the original URLs directly. Reopened chats retain only titles and URLs, so a request for more detail rereads those links through the public reader and checks search results against the saved subject. The renderer shows the resulting sources or the lookup failure from the app.
 
 Retrieved page text is labeled as reference material in the latest prompt. That placement helps the model use fetched content when the user includes a URL. The web layer filters for relevant public pages. The transcript displays the links below the completed reply. Reopening history restores source links, titles, and the conversation context.
 
 The system prompt describes the app's browsing capability. A standalone capability question gets a direct app response, including after a failed web lookup. A capability question followed by a lookup request is removed from the search keywords. Explicit lookup wording includes the typo “seach.” Searches for a specific part number start with the identifier. Comparisons check each distinct part number separately and report incomplete source coverage before generating a reply.
 
-Wigolo proposes search results first. When it finds no matching result, Yahoo! JAPAN supplies additional links through the guarded HTTP reader. Playwright renders fetched pages with the Chromium sandbox enabled. The static parser handles extraction when the browser cannot start. Single-part lookups reserve time for related product-family pages when an exact match is unverified. Web excerpts preserve headings and group table cells into rows so release dates and facts stay connected.
+Wigolo proposes search results first. When none yields a readable matching page, Yahoo! JAPAN supplies additional links through the guarded HTTP reader. Playwright renders fetched pages with the Chromium sandbox enabled. The static parser handles extraction when the browser cannot start. Comparisons share the remaining time across model numbers. Compact ESP32 variant names and pin counts are normalized before searching. When an exact board cannot be verified, the app distinguishes family documentation from board specifications. Single-part lookups reserve time for related product-family pages when an exact match is unverified. Web excerpts preserve table rows and prioritize dated version records for release questions.
+
+## Keep replies repeatable and respect the requested format
+
+Streaming uses seed 24 at temperature 0.3. Changing the runtime, context or retrieved pages can still change the answer. Markdown is the default. Explicit raw-output requests suppress the approach prompt and the app removes a single enclosing code fence from the completed reply before saving it.
 
 ## Scope skills and agents to the selected workspace
 
@@ -28,7 +32,7 @@ The sidebar remembers workspace folders and groups chats by absolute directory. 
 
 Qt text widgets provide selection in prompts, replies, and the composer. The three-dot menus provide prompt restoration and reply copying. Markdown rendering batches redraws while streaming and flushes the final update immediately. `QThread` tasks report model, reply, download, and update events with queued signals. The existing inference protocol and file formats also support previously saved data.
 
-Qt applies warm glass surfaces and orange and red action colors. The title-bar toggle changes the active palette in place and persists the choice. The app and installer share the blue and violet icon.
+Qt applies warm glass surfaces and orange and red action colors. The title-bar toggle changes the active palette in place and persists the choice. Its icon shows the current palette (sun for light, moon for dark). The accessible label describes the action. The app and installer share the blue and violet icon.
 
 The Qt title bar and dialogs use the platform's window management. Scrollbar gutters reserve space and reveal the thumb on pointer entry. Live activity sits below the transcript on the assistant side while a reply is in progress.
 

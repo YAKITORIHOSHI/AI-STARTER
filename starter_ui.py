@@ -119,14 +119,14 @@ def button(text, callback, name=None):
     return item
 
 
-def appearance_icon(to_light, color):
+def appearance_icon(light, color):
     pixmap = QPixmap(48, 48)
     pixmap.setDevicePixelRatio(3)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(QPen(QColor(color), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    if to_light:
+    if light:
         painter.drawEllipse(QRectF(4.8, 4.8, 6.4, 6.4))
         painter.translate(8, 8)
         for _ in range(8):

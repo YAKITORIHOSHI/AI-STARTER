@@ -1,6 +1,6 @@
 # AI Handoff
 
-AI Starter is a PySide6 desktop app for running local GGUF models. The `0.5.3` build includes workspace pins, sun and moon theme icons, and web references below completed replies. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
+AI Starter is a PySide6 desktop app for running local GGUF models. Version `0.5.4` improves web lookups and replies. The title bar shows the sun in light mode and the moon in dark mode. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
 
 ```bash
 ./run_qwen_chat.sh
@@ -29,7 +29,7 @@ The Qt tests default to offscreen rendering. On Linux, run `QT_QPA_PLATFORM=xcb 
 
 - `0.2.0` installations predate this work. Verify the installed version separately from the source checkout when behavior looks different.
 - On the RTX 2060 SUPER, the 7B Q4_K_M model offloaded all 29 layers. Start there when testing on this machine. The 14B file and the image reader can use a mix of GPU and CPU layers.
-- The current system prompt always requests Markdown, including fenced code. Earlier raw-output format checks in [[Verification]] describe the `0.3.0` behavior.
+- Explicit searches bypass model query rewriting. “Source?” lists saved links. Reopened requests for details reread those sources. Replies default to Markdown and honor explicit raw-output requests. See [[Verification]] for the live checks.
 - The sidebar lists workspace chats under **Pinned** or **Projects** and general chats under **Recents**. Opening a chat applies its directory to the model's local references. Use **Restore prompt** in either message menu to branch before the turn and edit the original prompt.
 - When recording a new result, include the app version, model, runtime, and whether you used the source or installed app. Keep private conversations and model files in their existing local directories.
 

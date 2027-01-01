@@ -85,6 +85,54 @@ class WebBrowserTest(unittest.TestCase):
         self.assertEqual([page.url for page in pages], [first.url, second.url])
         self.assertEqual([call.args[0] for call in search.call_args_list], ["ESP32 DevKitC V1", "ESP32 DevKitC V4"])
 
+    def test_unreadable_hit_falls_back_and_sparse_listings_need_page_evidence(self):
+        broken = SearchHit("https://example.org/a", "Kotlin version")
+        empty = WebPage("https://example.org/b", "Kotlin", "Unrelated introduction")
+        good = WebPage("https://example.org/c", "Kotlin", "Current version details")
+        with (
+            patch("web_browser.search_results", side_effect=[[broken], [SearchHit(p.url, p.title) for p in (empty, good)]]) as search,
+            patch("web_browser.read_page", side_effect=[TimeoutError(), empty, good]),
+        ):
+            pages = verified_pages(None, Event(), time.monotonic() + 30, (), "Kotlin version", "Kotlin version", "", ())
+        self.assertEqual(pages, [good])
+        self.assertEqual([call.kwargs["fallback"] for call in search.call_args_list], [False, True])
+
+    def test_cancelled_search_never_starts_the_fallback(self):
+        with patch("web_browser.search_results", side_effect=InterruptedError) as search:
+            with self.assertRaises(InterruptedError):
+                verified_pages(None, Event(), time.monotonic() + 30, (), "Kotlin", "Kotlin", "", ())
+        search.assert_called_once()
+
+    def test_one_slow_model_lookup_leaves_time_for_the_next(self):
+        topic = "ESP32-DevKitC-V1 ESP32-DevKitC-V4"
+        page = WebPage("https://example.org/devkitc-v4", "ESP32-DevKitC V4", "Fourth revision")
+
+        def search(phrase, _scope, _agent, until, _cancel, **_):
+            if phrase.endswith("V1"):
+                self.assertEqual(until, 85)
+                clock.return_value = until
+                raise TimeoutError
+            self.assertEqual(until, 100)
+            return [SearchHit(page.url, page.title)]
+
+        with (
+            patch("web_browser.time.monotonic", return_value=70) as clock,
+            patch("web_browser.search_results", side_effect=search),
+            patch("web_browser.read_page", return_value=page),
+        ):
+            self.assertEqual(verified_pages(None, Event(), 100, (), topic, topic, "", ()), [page])
+
+    def test_short_board_variants_are_checked_individually(self):
+        topic = "ESP32-S3 vs ESP32-C3"
+        expected = [WebPage("https://example.org/" + part, part, "Pinout") for part in ("ESP32-S3", "ESP32-C3")]
+        hits = [SearchHit(p.url, p.title) for p in reversed(expected)]
+        with (
+            patch("web_browser.search_results", return_value=hits),
+            patch("web_browser.read_page", side_effect=expected) as read,
+        ):
+            self.assertEqual(verified_pages(None, Event(), time.monotonic()+30, (), topic, topic, "", ()), expected)
+        self.assertEqual([call.args[1] for call in read.call_args_list], [p.url for p in expected])
+
     def test_single_part_number_search_prioritizes_the_identifier_and_filters_other_versions(self):
         wrong = SearchHit("https://example.org/devkitc-v4", "ESP32-DevKitC V4")
         right = SearchHit("https://example.org/devkitc-v1", "ESP32-DevKitC V1")

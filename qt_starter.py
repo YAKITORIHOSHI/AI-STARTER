@@ -340,7 +340,7 @@ class ChatWindow(QMainWindow):
         self.palette = LIGHT if self.light else DARK
         self.setStyleSheet(stylesheet(self.palette))
         action = 'Switch to dark mode' if self.light else 'Switch to light mode'
-        self.appearance.setIcon(appearance_icon(not self.light, self.palette.text))
+        self.appearance.setIcon(appearance_icon(self.light, self.palette.text))
         self.appearance.setAccessibleName(action)
         self.appearance.setToolTip(action)
         for section in (self.pinned_section, self.projects_section, self.recents_section):
@@ -972,7 +972,7 @@ class ChatWindow(QMainWindow):
     def render_active_reply(self, final=False):
         if self.active_widget is None:
             return
-        approach, answer = core.reply_parts(self.output, final)
+        approach, answer = core.reply_parts(self.output, final, self.question)
         self.active_reply.update(content=answer, approach=approach)
         self.active_widget.render(self.palette, self.view.thinking.isChecked(), busy=not final)
 

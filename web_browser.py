@@ -16,7 +16,7 @@ import subprocess
 import time
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
-from chat_routing import clean_query, topic_words
+from chat_routing import SEARCH_DETAILS, clean_query, topic_words
 
 try:
     from playwright.sync_api import Error as PlaywrightError, sync_playwright
@@ -29,6 +29,8 @@ MAX_BYTES = 2_000_000
 MAX_PAGES = 3
 READ_ERRORS = (OSError, http.client.HTTPException, RuntimeError, ValueError) + ((PlaywrightError,) if WEB_AVAILABLE else ())
 PART_NUMBER = re.compile(r"\b[a-z]+\d+[a-z0-9]*(?:-[a-z0-9]+)+-[a-z]?\d+[a-z0-9]*\b", re.IGNORECASE)
+VARIANT = re.compile(r"\b[a-z]+\d+[a-z0-9]*-[a-z]\d+\b", re.IGNORECASE)
+PIN_COUNT = re.compile(r"\b(\d+)[ -]?pins?\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,15 @@ class UnverifiedSearch(RuntimeError):
 
 
 def part_numbers(topic):
-    return list({part.casefold(): part for part in PART_NUMBER.findall(topic)}.values())
+    parts = PART_NUMBER.findall(topic)
+    identifiers = {part.casefold(): part for part in parts or VARIANT.findall(topic)}
+    # A single short variant keeps qualifiers like "pinout" in its search.
+    return list(identifiers.values()) if parts or len(identifiers) > 1 else []
+
+
+def board_family(topic):
+    variant = VARIANT.search(topic)
+    return variant[0] if variant and PIN_COUNT.search(topic) and not part_numbers(topic) else ""
 
 
 def message_urls(message):
@@ -285,7 +295,7 @@ def wigolo_results(query, domain, deadline, cancel):
         command.append(f"--include-domains={domain}")
     stop_at = min(deadline, time.monotonic() + 4)
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, text=True,
+                          stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
         try:
             while True:
@@ -303,40 +313,32 @@ def wigolo_results(query, domain, deadline, cancel):
                     process.kill()
         if process.returncode != 0:
             return []
+    data = json.loads(output)
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        return []
     return [
-        SearchHit(item["url"], item.get("title", ""), item.get("snippet", ""))
-        for item in json.loads(output).get("results", [])
+        SearchHit(item["url"], str(item.get("title") or ""), str(item.get("snippet") or ""))
+        for item in data["results"]
         if isinstance(item, dict) and isinstance(item.get("url"), str)
     ]
 
 
-def search_results(query, domain, user_agent, deadline, cancel, *, subject):
-    try:
-        results = wigolo_results(query, domain, deadline, cancel)
-    except InterruptedError:
-        raise
-    except (OSError, ValueError):
-        results = []
-    if any(topic_match(subject, hit.title, hit.url, hit.snippet) for hit in results):
-        return results
+def search_results(query, domain, user_agent, deadline, cancel, *, fallback=False):
+    if not fallback:
+        return wigolo_results(query, domain, deadline, cancel)
     if domain:
         query += f" site:{domain}"
     url = "https://search.yahoo.co.jp/search?" + urlencode({"p": query, "ei": "UTF-8"})
-    try:
-        _, markup = fetch_document(url, user_agent, deadline, cancel)
-    except InterruptedError:
-        raise
-    except READ_ERRORS:
-        return results
+    _, markup = fetch_document(url, user_agent, deadline, cancel)
     parsed = StaticPageText(collect_links=True)
     parsed.feed(markup)
     parsed.close()
-    fallback = {}
+    extra = {}
     for href, label in parsed.links:
         title = " ".join(label.split())
         if title and href.startswith(("https://", "http://")):
-            fallback.setdefault(href, SearchHit(href, title[:240]))
-    return [*fallback.values(), *results]
+            extra.setdefault(href, SearchHit(href, title[:240]))
+    return list(extra.values())
 
 
 def identifier_match(identifier, heading):
@@ -344,7 +346,7 @@ def identifier_match(identifier, heading):
     return bool(re.search(rf"\b{pattern}\b", heading, re.IGNORECASE))
 
 
-def topic_match(topic, title, url, evidence):
+def topic_match(topic, title, url, evidence, *, candidate=False):
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -359,12 +361,33 @@ def topic_match(topic, title, url, evidence):
     identifiers = part_numbers(topic)
     if identifiers:
         return any(identifier_match(part, heading) for part in identifiers)
-    variants = re.findall(r"\b([a-z]+\d+[a-z0-9]*)-([a-z]\d+)\b", topic.casefold())
-    if variants and not any(re.search(rf"\b{family}[-_ ]?{variant}\b", heading, re.IGNORECASE)
-                            for family, variant in variants):
-        return False
+    for variant in VARIANT.findall(topic):
+        if not identifier_match(variant, heading):
+            return False
+        heading += " " + variant
     identifying = topic_words(heading)
-    found = terms & (identifying | topic_words(evidence[:10000]))
+    subjects = terms - SEARCH_DETAILS
+    if subjects and not subjects & identifying:
+        return False
+    evidence = evidence[:10000]
+    if pins := PIN_COUNT.search(topic):
+        # A pinout page may discuss several boards. Require the requested model in the heading.
+        model = re.search(r"\b[a-z]+\d+-[a-z]\d+(?:-[a-z0-9]+)+\b", topic, re.I)
+        if model and not identifier_match(model[0], heading):
+            return False
+        if re.search(r"\boctal\b", topic, re.I) and not re.search(r"\boctal\b", heading, re.I):
+            return False
+        if not candidate and not re.search(rf"\b{pins[1]}[ -]?pins?\b", f"{heading} {evidence}", re.I):
+            return False
+        identifying.update((pins[1], "pin"))
+    # Search listings often lack a snippet. Check the full page before accepting it.
+    if candidate:
+        return bool(terms & identifying)
+    # Shared family names alone cannot establish a particular revision or version.
+    for version in re.findall(r"\b(?:[a-z]+)?\d+(?:\.\d+)*\b", PIN_COUNT.sub("", topic), re.I):
+        if not re.search(rf"\b{re.escape(version)}\b", f"{heading} {evidence}", re.I):
+            return False
+    found = terms & (identifying | topic_words(evidence))
     needed = min(len(terms), max(2, (len(terms) * 3 + 4) // 5))
     return bool(terms & identifying) and len(found) >= needed
 
@@ -395,7 +418,7 @@ def verified_pages(page, cancel, deadline, urls, query, topic, domain, links):
                     continue
                 visited.add(key)
                 found = read_page(page, url, user_agent, until, cancel, collect_links=bool(discover))
-                if not urls and not match(subject, found.title, found.url, found.text):
+                if (not urls or topic) and not match(subject, found.title, found.url, found.text):
                     if discover:
                         host = urlsplit(found.url).hostname
                         family = subject.rsplit("-", 1)[0]
@@ -416,12 +439,25 @@ def verified_pages(page, cancel, deadline, urls, query, topic, domain, links):
             except READ_ERRORS as error:
                 errors.append(str(error))
 
+    def result_batches(phrase, scope, until):
+        before = len(pages)
+        for fallback in (False, True):
+            if len(pages) > before or cancel.is_set() or time.monotonic() >= until:
+                break
+            try:
+                yield search_results(phrase, scope, user_agent, until, cancel, fallback=fallback)
+            except InterruptedError:
+                raise
+            except READ_ERRORS as error:
+                errors.append(str(error))
+
     if urls:
         read_urls(urls, topic, MAX_PAGES)
     else:
         parts = part_numbers(topic)
         comparison = len(parts) > 1
-        family = parts[0].rsplit("-", 1)[0] if len(parts) == 1 else ""
+        board = board_family(topic)
+        family = parts[0].rsplit("-", 1)[0] if len(parts) == 1 else board
         # Exact part-number searches leave time to check the product family for related documents.
         exact_deadline = deadline - 12 if family else deadline
         attempts = [(part.replace("-", " "), domain, part) for part in parts[:MAX_PAGES]]
@@ -429,28 +465,33 @@ def verified_pages(page, cancel, deadline, urls, query, topic, domain, links):
             subject = parts[0] if parts else topic
             if parts:
                 attempts.insert(0, (f'"{subject}"', domain, subject))
+            if board:
+                keywords = re.sub(r"\b(?:full|specs?|specifications?)\b", "", topic, flags=re.I)
+                attempts.append((" ".join(keywords.replace(board + "-", board + " ").split()), domain, subject))
             attempts.extend(((query, domain, subject), (clean_query(topic), "", subject)))
         for index, (phrase, scope, subject) in enumerate(dict.fromkeys(attempts)):
             if (cancel.is_set() or len(pages) >= (MAX_PAGES if comparison else 2)
                     or not phrase or time.monotonic() >= exact_deadline):
                 break
-            try:
-                hits = search_results(phrase, scope, user_agent, exact_deadline, cancel, subject=subject)
-            except InterruptedError:
-                raise
-            except READ_ERRORS as error:
-                errors.append(str(error))
-                hits = []
-            matching = [hit.url for hit in hits if topic_match(subject, hit.title, hit.url, hit.snippet)]
-            discover = 2 if comparison and not matching else 0
-            if discover:
-                prefix = subject.split("-", 1)[0].casefold()
-                matching = [hit.url for hit in hits if prefix in topic_words(f"{hit.title} {hit.url}")][:2]
-            read_urls([*links, *matching] if index == 0 else matching, subject,
-                      len(pages) + 1 if comparison else MAX_PAGES, discover=discover, until=exact_deadline)
-        if not pages and family and time.monotonic() < deadline and not cancel.is_set():
-            hits = search_results(family, domain, user_agent, deadline, cancel, subject=family)
-
+            until = exact_deadline
+            if comparison:
+                remaining = len(attempts) - index
+                now = time.monotonic()
+                until = now + (exact_deadline - now) / remaining
+            for hits in result_batches(phrase, scope, until):
+                matching = [hit.url for hit in hits if topic_match(subject, hit.title, hit.url, hit.snippet)]
+                if not parts:
+                    matching.extend(hit.url for hit in hits if hit.url not in matching
+                                    and topic_match(subject, hit.title, hit.url, hit.snippet, candidate=True))
+                if board:
+                    matching = matching[:3]
+                discover = 2 if comparison and not matching else 0
+                if discover:
+                    prefix = subject.split("-", 1)[0].casefold()
+                    matching = [hit.url for hit in hits if prefix in topic_words(f"{hit.title} {hit.url}")][:2]
+                read_urls([*links, *matching] if index == 0 else matching, subject,
+                          len(pages) + 1 if comparison else MAX_PAGES, discover=discover, until=until)
+        if not pages and family:
             def matches_family(subject, title, url, _evidence):
                 try:
                     path = urlsplit(url).path
@@ -458,8 +499,10 @@ def verified_pages(page, cancel, deadline, urls, query, topic, domain, links):
                     return False
                 return identifier_match(subject, f"{title} {path}")
 
-            related = (hit.url for hit in hits if matches_family(family, hit.title, hit.url, ""))
-            read_urls(related, family, 2, match=matches_family)
+            scope = "espressif.com" if board.lower().startswith("esp32-") else domain
+            for hits in result_batches(family, scope, deadline):
+                related = (hit.url for hit in hits if matches_family(family, hit.title, hit.url, ""))
+                read_urls(related, family, 2, match=matches_family)
             if pages and not cancel.is_set():
                 raise UnverifiedSearch(topic, pages)
     if cancel.is_set():

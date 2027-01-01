@@ -138,13 +138,14 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
             --notes-file - installers/*.exe installers/*.deb <<'NOTES'
-          AI Starter now uses PySide6 for its desktop interface, including a glass theme and a persistent sun and moon toggle.
+          AI Starter 0.5.4 improves web searches, follow-up answers and reply consistency.
 
-          - Verified web links appear beneath the assistant reply. Follow-up questions can reuse those sources.
-          - The sidebar groups workspace chats under Pinned and Projects. Chats without a workspace appear under Recents.
-          - Select text in your own prompts and use either message menu to restore a turn. The assistant menu also copies the reply.
-          - Settings includes update checks and workspace imports for Markdown skills and agents.
-          - The composer has redesigned dropdowns, and the model card wraps long names and GPU status lines.
+          - Explicit searches preserve your keywords and recognize more ways to ask for a lookup. Offline requests take priority.
+          - If the first search provider finds no readable match, the app tries a second provider. Release questions prioritize dated records.
+          - Hardware searches recognize names such as ESP32S3 and ESP32-S3 and alternative pin-count spellings. Family documentation is labeled when the exact board is unverified.
+          - Ask “Source?” for the original links. Ask “Tell me more” in a reopened chat to read the pages again.
+          - Replies use a fixed sampling seed and respect requests for raw output without Markdown fences.
+          - The title bar shows the sun in light mode and the moon in dark mode.
 
           Download the Windows x64 setup executable or the Linux amd64 Debian package below.
           NOTES

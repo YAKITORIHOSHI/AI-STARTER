@@ -19,7 +19,7 @@ Both packages include the app, a local inference engine, and the browsing tools.
 2. Type a message and press Enter. Use Shift+Enter for a new line. Activity appears on the assistant side of the conversation. **Send** queues messages while the model replies, and **Stop** ends the active reply.
 3. AI Starter asks the model to reply in Markdown. Select text in your prompt or the assistant’s reply and press Ctrl+C. Use the three-dot reply menu for **Copy reply** or the **Copy code** link on a code block. Ctrl+A selects the text in the focused draft or message. Hover the scroll edge to reveal its scroll bar.
 
-Use **Thinking** to control whether the model is asked for a visible approach. Set preferences for response style, language, or format through **Instructions…** in the model library. Select the sun or moon in the title bar to switch themes and save your choice.
+Use **Thinking** to control whether the model is asked for a visible approach. Set preferences for response style, language, or format through **Instructions…** in the model library. The title bar shows a sun in light mode and a moon in dark mode. Select the icon to switch themes and save your choice.
 
 ## Find and reopen chats
 
@@ -57,9 +57,11 @@ In **Settings**, **Add skill…** and **Add agent…** accept Markdown (`.md`) f
 
 ## Look up web sources
 
-Ask AI Starter to search, provide a URL with a request to read it, or ask for current information such as the latest release or today's weather. The **Web sources** section below the assistant's reply links to the verified pages. When comparing model numbers, AI Starter looks up each one and tells you when it cannot verify a source. After a lookup, say “on the internet” to search the same topic again. After a sourced reply, ask “Source?” or “Tell me more” to reuse the pages. Include “answer offline” to keep a request offline.
+Ask AI Starter to search, provide a URL with a request to read it, or ask for current information such as the latest release or today's weather. The **Web sources** section below the assistant's reply links to the verified pages. When comparing model numbers, AI Starter looks up each one and tells you when it cannot verify a source. After a lookup, say “on the internet” to search the same topic again. After a sourced reply, ask “Source?” for the exact links or “Tell me more” for a follow-up using those pages. Include “answer offline” to keep a request offline.
 
-AI Starter checks Wigolo and a fallback search provider, then reads the matched public pages. If Chromium cannot start with its sandbox, the app reads static text directly.
+For an exact lookup, try “Search: Arduino UNO R4 WiFi. Name its main microcontroller.” AI Starter sends the search keywords to the provider and keeps the full question for the local model. “Try again” repeats a lookup. In a reopened chat, “Tell me more” reads the saved links again because history stores links and titles without the page text.
+
+AI Starter tries Wigolo first and checks a fallback provider if it cannot read a relevant result. If Chromium cannot start with its sandbox, the app reads static text directly. The links let you check the model's answer against the pages it received.
 
 ## Run from source
 

@@ -16,7 +16,7 @@ import qwen_chat as core
 from chat_history import history_for_workspace, load_chat, new_chat, save_chat
 from model_library import read_settings, remember_loaded_model
 from qt_starter import ChatWindow
-from starter_ui import LIGHT
+from starter_ui import DARK, LIGHT, appearance_icon
 
 
 class DesktopTest(unittest.TestCase):
@@ -145,20 +145,21 @@ class DesktopTest(unittest.TestCase):
         control = self.window.appearance
         self.assertEqual(control.text(), '')
         self.assertEqual(control.accessibleName(), 'Switch to light mode')
-        sun = control.icon().pixmap(control.iconSize()).toImage()
-        self.assertFalse(sun.isNull())
+        moon = control.icon().pixmap(control.iconSize()).toImage()
+        self.assertEqual(moon, appearance_icon(False, DARK.text).pixmap(control.iconSize()).toImage())
         self.window.view.entry.setPlainText('A draft survives a theme switch.')
         control.click()
         self.assertEqual(self.window.palette, LIGHT)
         self.assertEqual(control.accessibleName(), 'Switch to dark mode')
-        moon = control.icon().pixmap(control.iconSize()).toImage()
-        self.assertFalse(moon.isNull())
+        sun = control.icon().pixmap(control.iconSize()).toImage()
+        self.assertEqual(sun, appearance_icon(True, LIGHT.text).pixmap(control.iconSize()).toImage())
         self.assertNotEqual(sun, moon)
         self.assertEqual(self.window.view.entry.toPlainText(), 'A draft survives a theme switch.')
         reopened = ChatWindow('llama-server')
         self.addCleanup(reopened.close)
         self.assertTrue(reopened.light)
         self.assertEqual(reopened.palette, LIGHT)
+        self.assertEqual(sun, reopened.appearance.icon().pixmap(control.iconSize()).toImage())
 
     def test_model_card_fits_the_wrapped_name_and_device_at_minimum_size(self):
         window = self.window
