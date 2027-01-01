@@ -3,5 +3,6 @@
 /build/
 /dist/
 /release/
+/ai-test-vault/.obsidian/
 __pycache__/
 *.py[cod]
