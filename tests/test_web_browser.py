@@ -4,6 +4,8 @@ import unittest
 from threading import Event
 from unittest.mock import patch
 
+from playwright.sync_api import Error as PlaywrightError
+
 from web_browser import SearchHit, browse, fetch_document, message_urls, public_target
 
 
@@ -32,6 +34,30 @@ class WebBrowserTest(unittest.TestCase):
             page.locator.return_value.first.inner_text.side_effect = ["Email and calendar", "Arduino UNO R4 specifications"]
             pages = browse(Event(), query="Arduino UNO R4 specifications", topic="Arduino UNO R4", links=("https://www.hey.com/",))
             self.assertEqual([source.url for source in pages], [board.url])
+
+    def test_reads_static_page_if_sandboxed_browser_cannot_start(self):
+        url = "https://example.org/"
+        markup = "<title>Example &amp; test</title><nav>Menu</nav><main><p>Readable text</p><script>bad()</script></main>"
+        with (
+            patch("web_browser.WEB_AVAILABLE", True),
+            patch("web_browser.sync_playwright") as playwright,
+            patch("web_browser.fetch_document", return_value=(url, markup)),
+        ):
+            launch = playwright.return_value.__enter__.return_value.chromium.launch
+            launch.side_effect = PlaywrightError("No usable sandbox")
+            page, = browse(Event(), urls=(url,))
+            self.assertTrue(launch.call_args.kwargs["chromium_sandbox"])
+            self.assertEqual((page.url, page.title, page.text), (url, "Example & test", "Readable text"))
+
+    def test_search_uses_wigolo_and_public_page_reader_without_browser(self):
+        hit = SearchHit("https://example.org/info", "Kotlin version", "Latest Kotlin release")
+        with (
+            patch("web_browser.WEB_AVAILABLE", False),
+            patch("web_browser.wigolo_results", return_value=[hit]) as search,
+            patch("web_browser.fetch_document", return_value=(hit.url, "<title>Kotlin version</title><p>Kotlin release</p>")),
+        ):
+            self.assertEqual(browse(Event(), query="Kotlin version")[0].url, hit.url)
+            search.assert_called_once()
 
     def test_redirects_are_checked_before_a_new_connection(self):
         def resolve(host, port, **kwargs):

@@ -4,6 +4,7 @@ import base64
 import binascii
 from dataclasses import dataclass
 import html
+from html.parser import HTMLParser
 import http.client
 import ipaddress
 import json
@@ -28,7 +29,7 @@ except ModuleNotFoundError:
 WEB_AVAILABLE = sync_playwright is not None
 MAX_BYTES = 2_000_000
 MAX_PAGES = 3
-READ_ERRORS = (OSError, http.client.HTTPException, RuntimeError, ValueError)
+READ_ERRORS = (OSError, http.client.HTTPException, RuntimeError, ValueError) + ((PlaywrightError,) if WEB_AVAILABLE else ())
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,75 @@ def load_page(page, url, user_agent, deadline, cancel):
     return url
 
 
+class StaticPageText(HTMLParser):
+    """Extract readable text when a sandboxed browser cannot start."""
+
+    blocks = frozenset("address article blockquote br div h1 h2 h3 h4 h5 h6 li main p pre section td tr".split())
+    hidden = frozenset("footer nav noscript script style template".split())
+
+    def __init__(self):
+        super().__init__()
+        self.text, self.main, self.title = [], [], []
+        self.skipped = []
+        self.regions = []
+        self.in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.hidden:
+            self.skipped.append(tag)
+        elif not self.skipped:
+            if tag == "title":
+                self.in_title = True
+            elif tag in ("main", "article"):
+                self.regions.append(tag)
+            if tag in self.blocks:
+                self.handle_data("\n")
+
+    def handle_endtag(self, tag):
+        if self.skipped:
+            if self.skipped[-1] == tag:
+                self.skipped.pop()
+        elif tag == "title":
+            self.in_title = False
+        else:
+            if tag in self.blocks:
+                self.handle_data("\n")
+            if self.regions and self.regions[-1] == tag:
+                self.regions.pop()
+
+    def handle_data(self, data):
+        if self.skipped:
+            return
+        if self.in_title:
+            self.title.append(data)
+        else:
+            self.text.append(data)
+            if self.regions:
+                self.main.append(data)
+
+
+def read_page(page, url, user_agent, deadline, cancel):
+    if page is not None:
+        url = load_page(page, url, user_agent, deadline, cancel)
+        reader = page.locator("main, article, [role=main]").first
+        text = (reader if reader.count() else page.locator("body")).inner_text(timeout=5000).strip()
+        title = page.title()
+        if not title.strip():
+            heading = page.locator("h1").first
+            title = heading.inner_text(timeout=1000) if heading.count() else ""
+    else:
+        url, markup = fetch_document(url, user_agent, deadline, cancel)
+        parsed = StaticPageText()
+        parsed.feed(markup)
+        parsed.close()
+        title = "".join(parsed.title)
+        text = "".join(parsed.main).strip() or "".join(parsed.text).strip()
+        text = re.sub(r"\n[ \t]*(?:\n[ \t]*)+", "\n\n", text)
+    if not text:
+        raise ValueError("The page did not contain readable text.")
+    return WebPage(url, " ".join(title.split())[:160] or urlsplit(url).hostname, text[:40000])
+
+
 def wigolo_results(query, domain, deadline, cancel):
     bundled = Path(__file__).resolve().with_name("tools") / ("wigolo.exe" if os.name == "nt" else "wigolo")
     executable = str(bundled) if bundled.is_file() else shutil.which("wigolo")
@@ -201,7 +271,7 @@ def search_results(page, query, domain, user_agent, deadline, cancel):
         raise
     except (OSError, ValueError):
         results = []
-    if results:
+    if results or page is None:
         return results
     if domain:
         query += f" site:{domain}"
@@ -244,7 +314,12 @@ def topic_match(topic, title, url, evidence):
     terms = topic_words(topic)
     if not terms:
         return False
-    identifying = topic_words(f"{title} {parts.hostname} {parts.path}")
+    heading = f"{title} {parts.hostname} {parts.path}"
+    variants = re.findall(r"\b([a-z]+\d+[a-z0-9]*)-([a-z]\d+)\b", topic.casefold())
+    if variants and not any(re.search(rf"\b{family}[-_ ]?{variant}\b", heading, re.IGNORECASE)
+                            for family, variant in variants):
+        return False
+    identifying = topic_words(heading)
     found = terms & (identifying | topic_words(evidence[:10000]))
     needed = min(len(terms), max(2, (len(terms) * 3 + 4) // 5))
     return bool(terms & identifying) and len(found) >= needed
@@ -260,82 +335,77 @@ def canonical_url(url):
     return f"{parts.scheme}://{host}{parts.path.rstrip('/')}" + (f"?{query}" if query else "")
 
 
+def verified_pages(page, cancel, deadline, urls, query, topic, domain, links):
+    user_agent = page.evaluate("navigator.userAgent") if page is not None else "AI Starter/1.0"
+    pages = []
+    errors = []
+    visited = set()
+
+    def read_urls(links_to_read):
+        for url in links_to_read:
+            if cancel.is_set() or len(pages) == MAX_PAGES or time.monotonic() >= deadline:
+                break
+            try:
+                key = canonical_url(url)
+                if key in visited:
+                    continue
+                visited.add(key)
+                found = read_page(page, url, user_agent, deadline, cancel)
+                if not urls and not topic_match(topic, found.title, found.url, found.text):
+                    continue
+                if all(canonical_url(item.url) != canonical_url(found.url) for item in pages):
+                    pages.append(found)
+            except InterruptedError:
+                raise
+            except READ_ERRORS as error:
+                errors.append(str(error))
+
+    if urls:
+        read_urls(urls)
+    else:
+        attempts = dict.fromkeys(((query, domain), (clean_query(topic), "")))
+        for index, (phrase, scope) in enumerate(attempts):
+            if len(pages) >= 2 or not phrase or time.monotonic() >= deadline:
+                break
+            try:
+                hits = search_results(page, phrase, scope, user_agent, deadline, cancel)
+            except InterruptedError:
+                raise
+            except READ_ERRORS as error:
+                errors.append(str(error))
+                hits = []
+            matching = [hit.url for hit in hits if topic_match(topic, hit.title, hit.url, hit.snippet)]
+            read_urls([*links, *matching] if index == 0 else matching)
+    if cancel.is_set():
+        raise InterruptedError
+    if not pages:
+        if urls:
+            detail = errors[0] if errors else "No readable pages were returned."
+            raise RuntimeError(f"Web browsing could not read the requested pages. {detail}")
+        raise RuntimeError(f"The search did not verify any relevant pages for {topic}.")
+    return pages
+
+
 def browse(cancel, *, urls=(), query="", topic="", domain="", links=()):
-    if not WEB_AVAILABLE:
-        raise RuntimeError("Web browsing requires Playwright. Start the app with run_qwen_chat.sh.")
     deadline = time.monotonic() + 30
     topic = topic or query
     if not urls and not topic_words(query):
         raise ValueError("A specific search topic is needed before browsing.")
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(
-                channel="chrome" if shutil.which("google-chrome") else None,
-                headless=True, chromium_sandbox=True, timeout=10000,
-            )
-            try:
-                context = browser.new_context(java_script_enabled=False, service_workers="block",
-                                              accept_downloads=False, offline=True)
-                context.route("**/*", lambda route: route.abort())
-                page = context.new_page()
-                user_agent = page.evaluate("navigator.userAgent")
-                pages = []
-                errors = []
-                visited = set()
-
-                def read_urls(links_to_read):
-                    for url in links_to_read:
-                        if cancel.is_set() or len(pages) == MAX_PAGES or time.monotonic() >= deadline:
-                            break
-                        try:
-                            key = canonical_url(url)
-                            if key in visited:
-                                continue
-                            visited.add(key)
-                            final_url = load_page(page, url, user_agent, deadline, cancel)
-                            reader = page.locator("main, article, [role=main]").first
-                            text = (reader if reader.count() else page.locator("body")).inner_text(timeout=5000).strip()
-                            if not text:
-                                raise ValueError("The page did not contain readable text.")
-                            title = " ".join(page.title().split())[:160]
-                            if not title:
-                                heading = page.locator("h1").first
-                                title = heading.inner_text(timeout=1000).strip() if heading.count() else ""
-                            title = title or urlsplit(final_url).hostname
-                            if not urls and not topic_match(topic, title, final_url, text):
-                                continue
-                            if all(canonical_url(item.url) != canonical_url(final_url) for item in pages):
-                                pages.append(WebPage(final_url, title, text[:40000]))
-                        except InterruptedError:
-                            raise
-                        except (*READ_ERRORS, PlaywrightError) as error:
-                            errors.append(str(error))
-
-                if urls:
-                    read_urls(urls)
-                else:
-                    attempts = list(dict.fromkeys(((query, domain), (clean_query(topic), ""))))
-                    for index, (phrase, scope) in enumerate(attempts):
-                        if len(pages) >= 2 or not phrase or time.monotonic() >= deadline:
-                            break
-                        try:
-                            hits = search_results(page, phrase, scope, user_agent, deadline, cancel)
-                        except InterruptedError:
-                            raise
-                        except (*READ_ERRORS, PlaywrightError) as error:
-                            errors.append(str(error))
-                            hits = []
-                        matching = [hit.url for hit in hits if topic_match(topic, hit.title, hit.url, hit.snippet)]
-                        read_urls([*links, *matching] if index == 0 else matching)
-                if cancel.is_set():
-                    raise InterruptedError
-                if not pages:
-                    if urls:
-                        detail = errors[0] if errors else "No readable pages were returned."
-                        raise RuntimeError(f"Web browsing could not read the requested pages. {detail}")
-                    raise RuntimeError(f"The search did not verify any relevant pages for {topic}.")
-                return pages
-            finally:
-                browser.close()
-    except PlaywrightError as error:
-        raise RuntimeError(f"Could not use the Playwright browser. {error.message.splitlines()[0]}") from error
+    if WEB_AVAILABLE:
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    channel="chrome" if shutil.which("google-chrome") else None,
+                    headless=True, chromium_sandbox=True, timeout=10000,
+                )
+                try:
+                    context = browser.new_context(java_script_enabled=False, service_workers="block",
+                                                  accept_downloads=False, offline=True)
+                    context.route("**/*", lambda route: route.abort())
+                    return verified_pages(context.new_page(), cancel, deadline, urls, query, topic, domain, links)
+                finally:
+                    browser.close()
+        except PlaywrightError:
+            # Keep the browser sandbox required even on hosts that restrict browser namespaces.
+            pass
+    return verified_pages(None, cancel, deadline, urls, query, topic, domain, links)

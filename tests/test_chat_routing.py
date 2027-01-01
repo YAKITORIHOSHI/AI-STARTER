@@ -17,12 +17,16 @@ class ChatRoutingTest(unittest.TestCase):
             ("how are you?", None), ("ok thanks then", None), ("ok now what", None), ("what is 2+2", None),
             ("write a python hello world", None), ("read current directory in Java", None),
             ("How do I format today's date in Python?", None), ("Write a script to show the weather", None),
+            ("Write some JavaScript that shows the current time", None),
+            ("Write a function to search for files in the current directory", None),
             ("Explain this:\n```python\nprint('latest weather')\n```", None),
             ("Explain this:\n~~~text\nSearch for today's news", None),
             ("Explain the string `https://example.org/latest`", None),
             ("https://example.org/latest", None),
             ("Keep it short, but search for ESP32-S3 pinout", "explicit"),
             ("Please google the ESP32-S3 pinout", "explicit"),
+            ("I think you should google the ESP32-S3 pinout", "explicit"),
+            ("Write a sketch, then search for compatible ESP32-S3 boards", "explicit"),
             ("Could you look it up for me?", "explicit"), ("Can you check online for that?", "explicit"),
             ("Search ESP32-S3 pinout", "explicit"),
             ("latest Kotlin version", "fresh"), ("Show me the latest Kotlin version", "fresh"),
@@ -64,6 +68,8 @@ class ChatRoutingTest(unittest.TestCase):
         self.assertFalse(topic_match(topic, "Bing search", "https://www.bing.com/", topic))
         self.assertFalse(topic_match(topic, "It (2017 film)", "https://en.wikipedia.org/wiki/It", "Information about It."))
         self.assertTrue(topic_match(topic, "UNO R4 Minima", "https://docs.arduino.cc/hardware/uno-r4-minima/", "RA4M1"))
+        self.assertFalse(topic_match("ESP32-S3 pinout", "NodeMCU-32S pinout", "https://example.org/nodemcu-32s/",
+                                     "Other boards: ESP32-S3"))
 
     def test_followups_use_verified_pages_without_another_lookup(self):
         page = WebPage("https://docs.arduino.cc/hardware/uno-r4-minima/", "UNO R4 Minima", "RA4M1")

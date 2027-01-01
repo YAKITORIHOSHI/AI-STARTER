@@ -22,9 +22,10 @@ class ChatViewTest(unittest.TestCase):
         self.files = [Path(f"document-with-a-long-name-{index}.txt") for index in range(8)]
         self.thinking = tk.BooleanVar(self.root, value=True)
         self.view = ChatView(parent, tk.StringVar(self.root, "Example chat"), tk.StringVar(self.root, "Ready"),
-                             self.thinking, {"example-skill": None}, send=lambda *_: None, stop=lambda: None,
+                             self.thinking, send=lambda *_: None, stop=lambda: None,
                              attach=lambda: None, remove_attachment=self.remove, clear_queue=lambda: None,
                              continue_reply=lambda: None)
+        self.view.set_workspace_options(["example-skill"], ["reviewer"], workspace=True)
         self.root.update()
 
     def remove(self, path):

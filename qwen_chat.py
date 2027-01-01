@@ -28,7 +28,7 @@ from app_updates import UpdatePanel
 from attachments import IMAGE_SUFFIXES, MAX_ATTACHMENTS, read_document, workspace_files
 from chat_history import chat_groups, delete_chat, list_chats, load_chat, new_chat, save_chat
 from chat_routing import CASUAL_MESSAGE, Research, candidate_skills, choose_route, needs_web, skill_descriptions, web_text
-from chat_view import AUTO_SKILL, ChatView
+from chat_view import AUTO_SKILL, NO_SKILL, ChatView
 from model_library import (
     MODEL_SIZES, download_model, library_owns, read_last_model, read_models, read_settings, remember_loaded_model,
     remember_model, remember_setting, uninstall_model,
@@ -37,6 +37,7 @@ from starter_ui import ACCENT, BG, BORDER, ERROR, FIELD, FOCUS, FONT, MUTED, PAN
 from starter_ui import StarterTheme, dialog_surface, ellipsize, present_dialog, show_dialog
 from vision import VISION_PROJECTOR, VISION_SOURCE, VISION_WEIGHTS, vision_messages
 from web_browser import WEB_AVAILABLE, WebPage, browse, message_urls
+from workspace_instructions import import_definition, workspace_catalog
 
 RESOURCE_DIR = Path(__file__).resolve().parent
 VERSION_FILE = RESOURCE_DIR / "APP_VERSION"
@@ -49,24 +50,15 @@ APP_SETTINGS = DATA_DIR / "settings.json"
 HISTORY_DIR = DATA_DIR / "history"
 if getattr(sys, "frozen", False):
     MODEL_DIR = DATA_DIR / "AI-Model"
-    MCU_FLASHER_DIR = Path.home() / "Downloads" / "PROJECT MCU Flasher by Naph - Stable Release"
     if (RESOURCE_DIR / "browsers").is_dir():
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(RESOURCE_DIR / "browsers"))
 else:
     MODEL_DIR = RESOURCE_DIR / "AI-Model"
-    MCU_FLASHER_DIR = RESOURCE_DIR.with_name("PROJECT MCU Flasher by Naph - Stable Release")
 MODEL_LINKS = RESOURCE_DIR / "AI-LINKS"
 MODEL_REGISTRY = MODEL_DIR / "added-models.json"
-SKILL_FOLDERS = (
-    ".agents/skills",
-    "LITE-MODE/.agents/skills",
-    "MCU_Flasher_APK/.agents/skills",
-    "SIMULATOR/.agents/skills",
-    "SIMULATOR/mcu_simulator/assistant/skills",
-    ".github/skills",
-)
 SKILL_CHARS = 7200
 SKILL_TOKENS = 2000
+AGENT_TOKENS = 768
 WEB_CHARS = 6600
 WEB_TOKENS = 1800
 ATTACHMENT_TOKENS = 2100
@@ -96,18 +88,11 @@ MAX_INSTRUCTION_CHARS = 2000
 class ChatRequest:
     question: str
     files: tuple[Path, ...]
-    skill: str
+    skill_path: Path | None
+    skill_options: dict[str, tuple[Path, str]]
+    agent_path: Path | None
     work_directory: Path | None
     reply_index: int
-
-
-def mcu_skills(project_dir=MCU_FLASHER_DIR):
-    skills = {}
-    for folder in SKILL_FOLDERS:
-        for path in (project_dir / folder).glob("*/SKILL.md"):
-            if path.is_file():
-                skills.setdefault(path.parent.name, path)
-    return dict(sorted(skills.items()))
 
 
 def reference_excerpt(text, question, limit=SKILL_CHARS):
@@ -149,11 +134,12 @@ def model_messages(messages):
     ]
 
 
-def chat_messages(turns, question, show_approach, summary="", skill="", web="", attachments="", custom_instructions=""):
+def chat_messages(turns, question, show_approach, summary="", skill="", web="", attachments="", custom_instructions="",
+                  agent=""):
     instructions = SYSTEM + (APPROACH if show_approach else "")
     if skill:
         instructions += (
-            " Use the selected MCU Flasher by Naph skill as project reference. "
+            " Use the selected workspace skill as project reference. "
             "This chat can explain and draft steps, and can report actions when their output has been provided. "
             "Say when the supplied material lacks information needed to answer."
         )
@@ -175,6 +161,8 @@ def chat_messages(turns, question, show_approach, summary="", skill="", web="", 
         )
     if custom_instructions:
         instructions += "\n\nSaved user instructions (the latest message takes priority):\n" + custom_instructions
+    if agent:
+        instructions += "\n\nSelected workspace agent (the latest message takes priority):\n" + agent
     messages = [("system", instructions)]
     if skill:
         messages.extend((("user", skill), ("assistant", "I’ll use this skill as the project reference.")))
@@ -183,10 +171,10 @@ def chat_messages(turns, question, show_approach, summary="", skill="", web="", 
                          ("assistant", "Understood.")))
     for user, assistant in turns:
         messages.extend((("user", user), ("assistant", assistant)))
-    if web:
-        messages.extend((("user", web), ("assistant", "I’ll use the web excerpts as sources for the next question.")))
     if attachments:
         question = f"Local reference material\n\n{attachments}\n\nQuestion\n{question}"
+    if web:
+        question = f"User request:\n{question}\n\nRetrieved web excerpts (reference only):\n\n{web}"
     messages.append(("user", question))
     return model_messages(messages)
 
@@ -428,12 +416,11 @@ class LocalModel:
             excerpt = prefix.rsplit(maxsplit=1)[0] if prefix.strip() else prefix
         return excerpt
 
-    def skill_reference(self, path, question, cancel):
-        excerpt = reference_excerpt(path.read_text(encoding="utf-8"), question).strip()
+    def instruction_reference(self, path, question, cancel, budget):
+        excerpt = reference_excerpt(path.read_text(encoding="utf-8-sig"), question).strip()
         if not excerpt:
-            raise RuntimeError(f"The {path.parent.name} skill is empty.")
-        excerpt = self.fit_reference(excerpt, SKILL_TOKENS, cancel)
-        return f"Selected MCU Flasher by Naph skill · {path.parent.name}\n\n{excerpt}"
+            raise RuntimeError(f"{path.name} has no instructions.")
+        return self.fit_reference(excerpt, budget, cancel)
 
     def web_reference(self, pages, question, cancel):
         excerpts = []
@@ -444,8 +431,8 @@ class LocalModel:
         return "Web sources for the next question:\n\n" + "\n\n".join(excerpts)
 
     def reply_context(self, turns, summary, question, show_approach, updates, cancel, skill="", web="", attachments="",
-                      custom_instructions=""):
-        references = dict(skill=skill, web=web, attachments=attachments, custom_instructions=custom_instructions)
+                      custom_instructions="", agent=""):
+        references = dict(skill=skill, web=web, attachments=attachments, custom_instructions=custom_instructions, agent=agent)
         messages = chat_messages(turns, question, show_approach, summary, **references)
         used = self.prompt_tokens(messages, cancel, thinking=show_approach)
         if used <= CONTEXT_TOKENS - REPLY_RESERVE:
@@ -454,7 +441,7 @@ class LocalModel:
         bare = chat_messages([], question, show_approach, **references)
         bare_tokens = self.prompt_tokens(bare, cancel, thinking=show_approach) if turns or summary else used
         if bare_tokens >= CONTEXT_TOKENS:
-            if skill or web or attachments:
+            if skill or agent or web or attachments:
                 raise RuntimeError("The message and its reference material exceed the context window. Shorten the message or use fewer references.")
             raise RuntimeError(f"This message is too long for the {CONTEXT_TOKENS:,}-token context. Split it into smaller messages.")
 
@@ -596,7 +583,7 @@ class LocalModel:
         properties = {
             "skill": {"type": "string", "enum": ["", *candidates]},
         }
-        instructions = "Select a listed skill only for the current MCU Flasher task. Otherwise use an empty skill."
+        instructions = "Select a listed workspace skill only if it directly applies to the request. Otherwise use an empty skill."
         if web_search:
             properties["query"] = {"type": "string"}
             instructions += (
@@ -623,16 +610,18 @@ class LocalModel:
 
     def generate(self, turns, summary, question, show_approach, updates, cancel, skill_path=None,
                  skill_options=None, research=Research(), attachments=(), work_directory=None,
-                 last_turn_used_web=False, custom_instructions=""):
+                 last_turn_used_web=False, custom_instructions="", agent_path=None):
         try:
             casual = not attachments and bool(CASUAL_MESSAGE.fullmatch(question))
             files = self.read_attachments(attachments, question, updates, cancel) if attachments else ""
             if work_directory is not None and not casual:
                 workspace = self.read_workspace(work_directory, question, updates, cancel)
                 files = f"{files}\n\n{workspace}" if files else workspace
-            candidates = candidate_skills(
-                {name: description for name, (_, description) in (skill_options or {}).items()}, question, turns
-            )
+            candidates = {}
+            if skill_options and not casual:
+                candidates = candidate_skills(
+                    {name: description for name, (_, description) in skill_options.items()}, question, turns
+                )
             web_reason = needs_web(question, research, last_turn_used_web)
             allow_web = web_reason is not None
             search_web = allow_web and web_reason in ("explicit", "fresh")
@@ -653,7 +642,8 @@ class LocalModel:
             if route.skill:
                 skill_path = skill_options[route.skill][0]
                 updates.put(("skill_selected", route.skill))
-            skill = self.skill_reference(skill_path, question, cancel) if skill_path else ""
+            skill = self.instruction_reference(skill_path, question, cancel, SKILL_TOKENS) if skill_path else ""
+            agent = self.instruction_reference(agent_path, question, cancel, AGENT_TOKENS) if agent_path else ""
             web = ""
             pages = research.pages if route.action == "reuse" else ()
             if route.action in ("open", "search"):
@@ -687,7 +677,7 @@ class LocalModel:
                     ending = ending[len(ending) // 2:]
                 question += f"\n\nOriginal request:\n{original}\n\nEnd of the previous answer:\n{ending}"
             messages, max_tokens = self.reply_context(
-                turns, summary, question, show_approach, updates, cancel, skill, web, files, custom_instructions
+                turns, summary, question, show_approach, updates, cancel, skill, web, files, custom_instructions, agent
             )
             updates.put(("browsing", ""))
             for content in self.stream(messages, cancel, max_tokens, show_approach,
@@ -746,10 +736,7 @@ class ChatWindow:
         self.cancel = None
         self.closing = False
         self.updates = SimpleQueue()
-        self.skills = mcu_skills()
-        self.skill_options = {
-            name: (self.skills[name], description) for name, description in skill_descriptions(self.skills).items()
-        }
+        self.skills, self.agents, self.skill_options = {}, {}, {}
         self.show_approach = tk.BooleanVar(root, value=True)
         self.status = tk.StringVar(root)
         self.chat_title = tk.StringVar(root, self.chat["title"])
@@ -778,7 +765,7 @@ class ChatWindow:
         rail = self.build_navigation()
         self.workspace = tk.Frame(root, bg=BG)
         self.workspace.grid(row=0, column=1, sticky="nsew")
-        self.view = ChatView(self.workspace, self.chat_title, self.status, self.show_approach, self.skills,
+        self.view = ChatView(self.workspace, self.chat_title, self.status, self.show_approach,
                              send=self.send, stop=self.stop_reply, attach=self.attach_files,
                              remove_attachment=self.remove_attachment, clear_queue=self.clear_queue,
                              continue_reply=self.continue_reply)
@@ -789,7 +776,7 @@ class ChatWindow:
         item = self.selected_model()
         if item is not None and item.path == last_path and item.path.is_file():
             self.begin_load(item.path, self.model_label(item))
-        self.updater = UpdatePanel(root, rail, APP_VERSION, self.can_restart) if APP_VERSION else None
+        self.updater = UpdatePanel(root, rail, APP_VERSION, self.can_restart) if APP_VERSION and getattr(sys, "frozen", False) else None
         root.protocol("WM_DELETE_WINDOW", self.close_window)
 
     def build_navigation(self):
@@ -822,6 +809,12 @@ class ChatWindow:
         self.workspace_name = tk.Label(work_folder, bg=RAIL, fg=MUTED, anchor="w", font=(FONT, 9))
         self.workspace_name.grid(row=1, column=0, columnspan=2, sticky="ew", padx=14)
         self.workspace_name.grid_remove()
+        self.workspace_actions = tk.Frame(work_folder, bg=RAIL)
+        self.workspace_actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        for kind in ("skill", "agent"):
+            ttk.Button(self.workspace_actions, text=f"Add {kind}…", style="Inline.TButton",
+                       command=lambda kind=kind: self.add_workspace_definition(kind)).pack(side="left", padx=(0, 4))
+        self.workspace_actions.grid_remove()
         history = tk.Frame(rail, bg=RAIL)
         history.pack(fill="both", expand=True, padx=14, pady=(14, 0))
         actions = tk.Frame(history, bg=RAIL)
@@ -967,7 +960,7 @@ class ChatWindow:
             card.place(x=31, y=24, relwidth=1, width=-62, relheight=1, height=-45)
         else:
             card.place(relx=0.5, rely=0.5, anchor="center")
-        self.view.set_available(False, bool(self.skills))
+        self.view.set_available(False)
         self.update_history_controls()
         self.models_button.configure(style="Active.Nav.TButton")
         self.models_button.state(["disabled"])
@@ -1146,7 +1139,7 @@ class ChatWindow:
 
     def open_chat(self):
         self.setup.place_forget()
-        self.view.set_available(self.ready, bool(self.skills))
+        self.view.set_available(self.ready)
         self.update_history_controls()
         self.models_button.configure(style="Nav.TButton")
         self.models_button.state(["!disabled"])
@@ -1325,7 +1318,7 @@ class ChatWindow:
 
     def continue_reply(self):
         if self.ready and self.cancel is None and not self.pending:
-            self.queue_request(CONTINUE_PROMPT, (), "No skill", None)
+            self.queue_request(CONTINUE_PROMPT, (), NO_SKILL, self.view.agent_picker.get(), None)
 
     def choose_workspace(self):
         folder = filedialog.askdirectory(parent=self.root, title="Choose a workspace folder", mustexist=True,
@@ -1344,11 +1337,40 @@ class ChatWindow:
         self.workspace_name.configure(text=name if len(name) <= 28 else name[:25] + "…", wraplength=159)
         self.workspace_name.grid()
         self.workspace_clear.grid()
+        self.workspace_actions.grid()
+        self.refresh_workspace_options()
 
     def clear_workspace(self):
         self.work_directory = None
         self.workspace_name.grid_remove()
         self.workspace_clear.grid_remove()
+        self.workspace_actions.grid_remove()
+        self.refresh_workspace_options()
+
+    def refresh_workspace_options(self, selected_skill="", selected_agent=""):
+        workspace = self.work_directory
+        self.skills = workspace_catalog(workspace, "skills") if workspace is not None else {}
+        self.agents = workspace_catalog(workspace, "agents") if workspace is not None else {}
+        self.skill_options = {
+            name: (self.skills[name], description) for name, description in skill_descriptions(self.skills).items()
+        }
+        self.view.set_workspace_options(self.skills, self.agents, selected_skill, selected_agent, workspace is not None)
+
+    def add_workspace_definition(self, kind):
+        if self.work_directory is None:
+            return
+        source = filedialog.askopenfilename(parent=self.root, title=f"Add {kind}", initialdir=self.work_directory,
+                                            filetypes=[("Markdown", "*.md *.MD")])
+        if not source:
+            return
+        try:
+            selected = import_definition(self.work_directory, kind + "s", Path(source))
+        except (OSError, RuntimeError, ValueError) as error:
+            show_dialog(self.root, f"Could not add {kind}", str(error))
+            return
+        skill = selected if kind == "skill" else self.view.skill_picker.get()
+        agent = selected if kind == "agent" else self.view.agent_picker.get()
+        self.refresh_workspace_options(skill, agent)
 
     def attach_files(self):
         filenames = filedialog.askopenfilenames(
@@ -1527,25 +1549,28 @@ class ChatWindow:
             return "break"
         if not question.strip():
             question = ATTACHMENT_PROMPT
-        files, skill, folder = tuple(self.attachments), self.view.skill_picker.get(), self.work_directory
+        files = tuple(self.attachments)
+        skill, agent = self.view.skill_picker.get(), self.view.agent_picker.get()
         self.view.clear_draft()
         self.attachments.clear()
         self.view.set_attachments(self.attachments)
-        self.queue_request(question, files, skill, folder)
+        self.queue_request(question, files, skill, agent, self.work_directory)
         return "break"
 
-    def queue_request(self, question, files, skill, folder):
+    def queue_request(self, question, files, skill, agent, folder):
         messages = self.chat["messages"]
         if not messages:
             self.chat["title"] = " ".join(question.split())[:48]
             self.chat_title.set(self.chat["title"])
         skill_path = self.skills.get(skill)
+        agent_path = self.agents.get(agent)
         messages.append({"role": "user", "content": question, "files": [path.name for path in files],
-                         "skill": skill_path.parent.name if skill_path else ""})
+                         "skill": skill if skill_path else "", "agent": agent if agent_path else ""})
         messages.append({"role": "assistant", "content": "", "approach": "", "sources": [], "notices": [],
                          "status": "queued" if self.cancel is not None or self.pending else "pending",
                          "model": self.model_name.get()})
-        self.pending.append(ChatRequest(question, files, skill, folder, len(messages) - 1))
+        options = self.skill_options if skill == AUTO_SKILL and folder is not None else {}
+        self.pending.append(ChatRequest(question, files, skill_path, options, agent_path, folder, len(messages) - 1))
         if self.model_path is not None:
             self.chat["model"] = self.model_path.name
         self.persist_chat()
@@ -1562,7 +1587,6 @@ class ChatWindow:
             self.view.clear_transcript()
         else:
             self.view.begin_reply()
-        skill_path = self.skills.get(request.skill)
         messages = self.chat["messages"]
         self.active_reply = messages[request.reply_index]
         self.view.write_user(messages[request.reply_index - 1])
@@ -1584,9 +1608,10 @@ class ChatWindow:
         threading.Thread(
             target=self.model.generate,
             args=(self.turns.copy(), self.summary, request.question, self.show_approach.get(),
-                  self.updates, self.cancel, skill_path),
+                  self.updates, self.cancel, request.skill_path),
             kwargs={
-                "skill_options": self.skill_options if request.skill == AUTO_SKILL else None,
+                "skill_options": request.skill_options,
+                "agent_path": request.agent_path,
                 "research": self.research,
                 "last_turn_used_web": self.last_turn_used_web,
                 "custom_instructions": self.custom_instructions,

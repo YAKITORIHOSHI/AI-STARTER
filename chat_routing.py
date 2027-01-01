@@ -16,22 +16,20 @@ FILLER_WORDS = frozenset("""
     official specification specifications spec specs technical documentation docs page pages
     available google bing result results website
 """.split())
-PROJECT_WORDS = frozenset("""
-    arduino esp32 flasher gpio lite mcu micropython ota serial simulator sketch upload
-""".split())
 QUERY_DETAILS = frozenset("documentation latest official spec specs specification specifications technical".split())
 ONLINE = (r"(?:search|browse) (?:the (?:web|internet)|online)|(?:look up|find|check) online"
           r"|look (?:it|this|that) up|google (?:for|it|this|that)")
 SEARCH_REQUEST = re.compile(
     rf"\b(?:{ONLINE}|search (?:for|it|this|that))\b"
-    r"|(?:^\s*|[.!?,;:]\s*|\b(?:please|you|then|and|to|maybe)\s+)"
+    r"|(?:^\s*|[.!?,;:]\s*|\b(?:please|you|then|and|to|maybe|can|could|should|would|also|first)\s+)"
     r"(?:search|look up|google(?!\s+(?:chrome|cloud|docs|drive|maps|play|sheets|pixel|gemini)\b))(?=\s+\S)",
     re.IGNORECASE,
 )
 ONLINE_REQUEST = re.compile(rf"\b(?:{ONLINE})\b", re.IGNORECASE)
 LINK_REQUEST = re.compile(
     r"\b(?:open|read|visit|fetch|check|summari[sz]e|review)\b"
-    r"|\b(?:explain|what(?:['’]s| is) (?:on|at|in)) (?:this|the) (?:page|website|article|link)\b",
+    r"|\b(?:explain|what(?:['’]s| is) (?:on|at|in)) (?:this|the) (?:page|website|article|link)\b"
+    r"|\bwhat does (?:it|this|the (?:page|article)) say\b",
     re.IGNORECASE,
 )
 OFFLINE_REQUEST = re.compile(
@@ -47,6 +45,7 @@ CODE_REQUEST = re.compile(
     r"\b(?:current (?:working )?directory|(?:my|this|the) (?:code|script|function|repository)|"
     r"(?:write|create|build|generate|implement|debug|fix|refactor|show)\b[^\n]{0,90}\b"
     r"(?:code|script|program|function|class|query|implementation|snippet|hello world)|"
+    r"(?:write|generate|implement) (?:(?:me|a|an|some) )*(?:bash|python|javascript|typescript|kotlin|java|rust|sql)|"
     r"(?:how (?:do|can) (?:I|we)|how to|get|print|read|format|calculate)\b[^\n]{0,90}\b"
     r"(?:in|using) (?:bash|python|javascript|typescript|kotlin|java|rust|sql))\b", re.IGNORECASE,
 )
@@ -56,6 +55,8 @@ FOLLOW_UP = re.compile(
     r"(?:can you )?elaborate(?: on (?:it|that|this))?|where did you (?:find|get) (?:it|that|this)|"
     r"what about (?:it|that|this)|is that (?:right|correct|still true))", re.IGNORECASE,
 )
+REQUEST_CLAUSE = re.compile(r"[;.!?]\s+|,?\s+\b(?:and|then)\s+(?=(?:please\s+)?(?:search|google|look up|write|create|implement)\b)",
+                            re.IGNORECASE)
 CASUAL_MESSAGE = re.compile(
     r"\s*(?:(?:hey+|hi+|hello|yo+)(?: (?:there|claude|qwen|chatgpt|assistant))?|"
     r"good (?:morning|afternoon|evening)|how are you|kumusta|"
@@ -78,7 +79,9 @@ def needs_web(question, research, last_turn_used_web):
     outside_url = re.sub(r"https?://\S+", " ", question, flags=re.IGNORECASE)
     if not coding and outside_url != question and LINK_REQUEST.search(outside_url):
         return "link"
-    if ONLINE_REQUEST.search(outside_url) or (not coding and SEARCH_REQUEST.search(outside_url)):
+    if ONLINE_REQUEST.search(outside_url) or any(
+        SEARCH_REQUEST.search(clause) and not CODE_REQUEST.search(clause) for clause in REQUEST_CLAUSE.split(outside_url)
+    ):
         return "explicit"
     if not coding and FRESH_REQUEST.search(outside_url):
         return "fresh"
@@ -127,7 +130,7 @@ def candidate_skills(descriptions, question, turns):
         return named
     current = topic_words(question)
     prior = topic_words(turns[-1][0]) if turns else set()
-    if not (current | prior) & PROJECT_WORDS:
+    if not current:
         return {}
     ranked = []
     for name, description in descriptions.items():
@@ -157,8 +160,6 @@ def choose_route(proposed, candidates, question, research, web_reason, urls=(), 
         named = next(iter(candidates))
         if named in question.casefold():
             skill = named
-    if not skill and not proposed and candidates and "mcu flasher" in question.casefold():
-        skill = next(iter(candidates))
     if web_reason == "link" and urls:
         return Route(skill=skill, action="open", links=tuple(urls))
     if web_reason == "follow_up" and research.pages:

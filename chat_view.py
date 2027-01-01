@@ -12,6 +12,8 @@ from starter_ui import ACCENT, BG, BUBBLE, CODE_HEADER, ERROR, FIELD, FONT, MONO
 
 
 AUTO_SKILL = "Auto-select skill"
+NO_SKILL = "No skill"
+NO_AGENT = "No agent"
 MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 COLUMN_WIDTH = 760
 COMPOSER_PADDING = (12, 10)
@@ -78,7 +80,7 @@ def markdown_spans(nodes, tags=(), depth=0):
 
 
 class ChatView:
-    def __init__(self, parent, title, status, thinking, skills, *, send, stop, attach, remove_attachment,
+    def __init__(self, parent, title, status, thinking, *, send, stop, attach, remove_attachment,
                  clear_queue, continue_reply):
         self.parent = parent
         self.remove_attachment = remove_attachment
@@ -106,7 +108,7 @@ class ChatView:
                  font=(FONT, 14, "bold")).pack(side="left", fill="x", expand=True)
 
         self.build_transcript(thinking)
-        self.build_composer(skills, thinking, send, stop, attach, clear_queue)
+        self.build_composer(thinking, send, stop, attach, clear_queue)
         self.begin_reply()
 
     def resize_column(self, event):
@@ -166,7 +168,7 @@ class ChatView:
         trace = thinking.trace_add("write", show_thinking)
         self.transcript.bind("<Destroy>", lambda _: thinking.trace_remove("write", trace))
 
-    def build_composer(self, skills, thinking, send, stop, attach, clear_queue):
+    def build_composer(self, thinking, send, stop, attach, clear_queue):
         self.composer = ttk.Frame(self.column, style="Composer.TFrame", padding=COMPOSER_PADDING)
         self.composer.grid(row=2, column=0, sticky="ew", pady=(9, 17))
         self.composer.columnconfigure(0, weight=1)
@@ -196,10 +198,12 @@ class ChatView:
         self.tools.grid(row=2, column=0, sticky="w")
         self.attach_button = ttk.Button(self.tools, text="+ Attach", command=attach, style="Quiet.TButton")
         self.attach_button.pack(side="left", padx=(0, 6))
-        values = (AUTO_SKILL, "No skill", *skills)
-        self.skill_picker = ttk.Combobox(self.tools, values=values, width=15, height=14, font=(FONT, 10))
-        self.skill_picker.set(AUTO_SKILL if skills else "Skills unavailable")
-        self.skill_picker.pack(side="left", padx=(0, 8))
+        self.skill_picker = ttk.Combobox(self.tools, width=13, height=14, font=(FONT, 10), state="disabled")
+        self.skill_picker.set("Skill")
+        self.skill_picker.pack(side="left", padx=(0, 6))
+        self.agent_picker = ttk.Combobox(self.tools, width=9, height=14, font=(FONT, 10), state="disabled")
+        self.agent_picker.set("Agent")
+        self.agent_picker.pack(side="left", padx=(0, 8))
         ttk.Checkbutton(self.tools, text="Thinking", variable=thinking,
                         style="Panel.TCheckbutton").pack(side="left")
         self.send_actions = tk.Frame(self.composer, bg=PANEL)
@@ -287,9 +291,18 @@ class ChatView:
         else:
             self.queue_row.grid_remove()
 
-    def set_available(self, available, has_skills):
+    def set_workspace_options(self, skills, agents, selected_skill="", selected_agent="", workspace=False):
+        for field, choices, selected, default, label in (
+            (self.skill_picker, (AUTO_SKILL, NO_SKILL, *skills) if skills else (), selected_skill, AUTO_SKILL, "Skill"),
+            (self.agent_picker, (NO_AGENT, *agents) if agents else (), selected_agent, NO_AGENT, "Agent"),
+        ):
+            field.configure(values=choices, state="readonly" if choices and self.entry.cget("state") == "normal" else "disabled")
+            field.set((selected if selected in choices else default) if choices else (f"No {label.lower()}" if workspace else label))
+
+    def set_available(self, available):
         self.entry.configure(state="normal" if available else "disabled")
-        self.skill_picker.configure(state="readonly" if available and has_skills else "disabled")
+        for field in (self.skill_picker, self.agent_picker):
+            field.configure(state="readonly" if available and field.cget("values") else "disabled")
         for button in (self.attach_button, self.send_button, *self.attachment_row.winfo_children()):
             button.state(["!disabled"] if available else ["disabled"])
         if self.continue_button is not None:
@@ -337,9 +350,10 @@ class ChatView:
         def copy():
             self.copy(value())
             button.configure(text="Copied")
-            self.parent.after(1200, lambda: button.winfo_exists() and button.configure(text="Copy"))
 
         button = ttk.Button(frame, text="Copy", command=copy, style="Inline.TButton", width=6)
+        button.bind("<Leave>", lambda _: button.configure(text="Copy"))
+        button.bind("<FocusOut>", lambda _: button.configure(text="Copy"))
         button.pack(side="right", padx=(6, 5 if code else 0), pady=(2, 2))
         caption.pack(side="left", fill="x", expand=True, padx=(10 if code else 0, 0))
         frame.configure(height=max(self.small_font.metrics("linespace") + 8, button.winfo_reqheight() + 4))
@@ -362,6 +376,8 @@ class ChatView:
         lines = []
         if message.get("skill"):
             lines.append(f'Skill · {message["skill"]}')
+        if message.get("agent"):
+            lines.append(f'Agent · {message["agent"]}')
         if message.get("files"):
             lines.append("Files · " + ", ".join(message["files"]))
         for value, font, color in ((message["content"], (FONT, 12), TEXT), ("\n".join(lines), (FONT, 9), MUTED)):

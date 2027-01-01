@@ -52,7 +52,7 @@ def load_chat(directory, chat_id):
                     and text_pairs(message.get("sources", []))):
                 raise ValueError
             if any(not isinstance(message.get(key, ""), str)
-                   for key in ("model", "approach", "skill", "status", "error", "topic", "query")):
+                   for key in ("model", "approach", "skill", "agent", "status", "error", "topic", "query")):
                 raise ValueError
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError("This chat file is unreadable.") from error

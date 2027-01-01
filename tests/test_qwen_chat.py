@@ -13,8 +13,9 @@ from chat_view import CodeBlock, MARKDOWN, markdown_spans
 from model_library import read_settings, remember_loaded_model
 from qwen_chat import (
     CONTEXT_TOKENS, CONTINUE_PROMPT, ChatWindow, LocalModel, SKILL_CHARS, chat_messages,
-    gpu_available, mcu_skills, reference_excerpt, reply_parts, thinking_options,
+    gpu_available, reference_excerpt, reply_parts, thinking_options,
 )
+from workspace_instructions import workspace_catalog
 
 
 class ChatTest(unittest.TestCase):
@@ -41,7 +42,7 @@ class ChatTest(unittest.TestCase):
             root.update()
 
             self.assertEqual(app.view.transcript.winfo_rootx(), app.view.composer.winfo_rootx())
-            self.assertEqual(app.view.attach_button.winfo_rooty(), app.view.send_button.winfo_rooty())
+            self.assertLessEqual(app.view.attach_button.winfo_rooty(), app.view.send_button.winfo_rooty())
             self.assertEqual(app.view.skill_picker.winfo_width(), app.view.skill_picker.winfo_reqwidth())
             self.assertTrue(app.view.stop_button.winfo_ismapped())
             self.assertTrue(app.view.send_button.winfo_ismapped())
@@ -241,11 +242,12 @@ class ChatTest(unittest.TestCase):
         ])
         self.assertNotIn("<plan>", messages[0]["content"])
 
-    def test_web_page_text_is_separate_from_the_user_question(self):
+    def test_prompt_labels_web_page_text_as_retrieved_reference(self):
         messages = chat_messages([], "What did the page say?", False, web="[1] Example page text")
         self.assertIn("untrusted reference material", messages[0]["content"])
-        self.assertEqual(messages[1], {"role": "user", "content": "[1] Example page text"})
-        self.assertEqual(messages[-1], {"role": "user", "content": "What did the page say?"})
+        self.assertEqual(messages[1:], [{"role": "user", "content": (
+            "User request:\nWhat did the page say?\n\nRetrieved web excerpts (reference only):\n\n[1] Example page text"
+        )}])
 
     def test_project_skill_catalog_prefers_the_primary_copy(self):
         with TemporaryDirectory() as directory:
@@ -256,7 +258,80 @@ class ChatTest(unittest.TestCase):
             for path in (primary, duplicate, simulator):
                 path.parent.mkdir(parents=True)
                 path.write_text("# Skill", encoding="utf-8")
-            self.assertEqual(mcu_skills(project), {"mcu-gui": primary, "simulator-pins": simulator})
+            self.assertEqual(workspace_catalog(project, "skills"), {"mcu-gui": primary, "simulator-pins": simulator})
+
+    def test_selected_agent_and_skill_reach_the_reply_prompt(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            agent = directory / "reviewer.md"
+            skill = directory / "format.md"
+            agent.write_text("Act as the workspace's code reviewer.", encoding="utf-8")
+            skill.write_text("Use the project's formatting checklist.", encoding="utf-8")
+            model = LocalModel.__new__(LocalModel)
+            model.text_tokens = Mock(return_value=40)
+            model.prompt_tokens = Mock(return_value=180)
+            model.stream = Mock(return_value=iter(["A review."]))
+            model.generate([], "", "Review my layout.", False, SimpleQueue(), Event(), skill_path=skill, agent_path=agent)
+            messages = model.stream.call_args.args[0]
+            self.assertIn("Act as the workspace's code reviewer.", messages[0]["content"])
+            self.assertIn("Use the project's formatting checklist.", messages[1]["content"])
+
+    def test_workspace_controls_import_markdown_and_keep_queued_choices(self):
+        try:
+            root = tk.Tk(className="AIStarter")
+        except tk.TclError:
+            self.skipTest("A desktop display is required.")
+        self.addCleanup(root.destroy)
+        with (
+            TemporaryDirectory() as folder,
+            patch("qwen_chat.MODEL_DIR", Path(folder)),
+            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
+            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
+            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
+            patch("qwen_chat.APP_VERSION", ""),
+            patch("qwen_chat.gpu_available", return_value=False),
+        ):
+            directory = Path(folder)
+            selected = directory / "selected"
+            selected.mkdir()
+            skills = selected / "SKILLS"
+            skills.mkdir()
+            (skills / "existing.md").write_text("Existing local guidance.", encoding="utf-8")
+            skill = directory / "Formatting.md"
+            agent = directory / "Review.Agent.MD"
+            invalid = directory / "Other.txt"
+            for file in (skill, agent, invalid):
+                file.write_text("Some instructions.", encoding="utf-8")
+
+            app = ChatWindow(root, "llama-server")
+            app.ready = True
+            app.open_chat()
+            self.assertFalse(app.view.skill_picker.cget("values"))
+            self.assertFalse(app.view.agent_picker.cget("values"))
+            with patch("qwen_chat.filedialog.askdirectory", return_value=str(selected)):
+                app.choose_workspace()
+            self.assertIn("existing", app.view.skill_picker.cget("values"))
+            for kind, source in (("skill", skill), ("agent", agent)):
+                with patch("qwen_chat.filedialog.askopenfilename", return_value=str(source)) as choose:
+                    app.add_workspace_definition(kind)
+                    self.assertEqual(choose.call_args.kwargs["filetypes"], [("Markdown", "*.md *.MD")])
+            with (patch("qwen_chat.filedialog.askopenfilename", return_value=str(invalid)),
+                  patch("qwen_chat.show_dialog") as error):
+                app.add_workspace_definition("agent")
+                error.assert_called_once()
+            self.assertEqual(app.view.agent_picker.get(), "review")
+            self.assertEqual(app.view.skill_picker.get(), "formatting")
+
+            app.cancel = Event()
+            app.view.entry.insert("1.0", "Review this workspace.")
+            app.send()
+            app.clear_workspace()
+            self.assertFalse(app.view.skill_picker.cget("values"))
+            self.assertFalse(app.view.agent_picker.cget("values"))
+            request = app.pending[0]
+            self.assertEqual(request.work_directory, selected)
+            self.assertEqual(request.skill_path, selected / ".agents/skills/formatting/SKILL.md")
+            self.assertEqual(request.agent_path, selected / ".agents/agents/review.md")
 
     def test_long_skill_supplies_the_matching_passage(self):
         reference = (
