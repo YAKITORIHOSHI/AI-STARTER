@@ -6,11 +6,11 @@ from markdown_it import MarkdownIt
 from PySide6.QtCore import QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontMetrics, QPixmap, QTextOption
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
     QProgressBar, QScrollArea, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
-from starter_ui import DARK, Dropdown, HoverBar, button, label
+from starter_ui import DARK, CheckBox, Dropdown, HoverBar, button, label
 
 AUTO_SKILL = 'Auto-select skill'
 NO_SKILL = 'No skill'
@@ -280,7 +280,7 @@ class ChatView(QWidget):
             field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             field.setMaximumWidth(162 if name == 'Skill' else 120)
             controls.addWidget(field)
-        self.thinking = QCheckBox('Thinking')
+        self.thinking = CheckBox('Thinking')
         self.thinking.setChecked(True)
         self.thinking.toggled.connect(self.refresh_replies)
         controls.addWidget(self.thinking)

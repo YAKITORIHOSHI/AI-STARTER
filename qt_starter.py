@@ -14,7 +14,7 @@ import time
 from PySide6.QtCore import QSignalBlocker, QSize, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
+    QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
     QPlainTextEdit, QProgressBar, QSizeGrip, QSizePolicy, QStackedWidget, QStyle, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -30,7 +30,7 @@ from model_library import (
     remember_loaded_model, remember_model, remember_setting, uninstall_model,
 )
 from starter_ui import (
-    DARK, LIGHT, CardDialog, HoverBar, ResizeEdge, TitleBar, appearance_icon, ask_text, button, label, show_dialog, stylesheet,
+    DARK, LIGHT, CardDialog, CheckBox, HoverBar, ResizeEdge, TitleBar, appearance_icon, ask_text, button, label, show_dialog, stylesheet,
 )
 from web_browser import WebPage
 from workspace_instructions import import_definition, workspace_catalog, workspace_directories
@@ -294,7 +294,7 @@ class ChatWindow(QMainWindow):
         self.model_details = label('', 'secondary')
         self.model_details.setWordWrap(True)
         card.addWidget(self.model_details)
-        self.gpu = QCheckBox('Use GPU')
+        self.gpu = CheckBox('Use GPU')
         self.gpu.setChecked(self.use_gpu)
         self.gpu.toggled.connect(self.toggle_gpu)
         card.addWidget(self.gpu)

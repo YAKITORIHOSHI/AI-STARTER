@@ -1,5 +1,10 @@
 # Verification
 
+## AI Starter 0.5.5
+
+- This release includes the 0.5.4 changes. The 0.5.4 workflow was canceled before publication to include the checkbox redesign.
+- Source checks on Linux cover label clicks and keyboard toggles for Use GPU and Thinking. A visual check at 880×600 with Qt offscreen showed the checked, unchecked, focused and disabled states in light and dark mode. No model was needed for these UI checks.
+
 ## AI Starter 0.5.4
 
 - On Linux, all 79 tests passed with `.venv/bin/python -B -m unittest discover -s tests` and with `QT_QPA_PLATFORM=xcb xvfb-run -a` before the same command. Xvfb required a session that could connect to the virtual display.

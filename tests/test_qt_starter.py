@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QPoint, QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu
 
@@ -170,6 +170,22 @@ class DesktopTest(unittest.TestCase):
         self.wait(lambda: all(detail.height() >= detail.heightForWidth(detail.width()) for detail in details))
         for detail in details:
             self.assertGreater(detail.height(), detail.fontMetrics().height())
+
+    def test_checkboxes_accept_keyboard_and_label_clicks_in_both_themes(self):
+        window = self.window
+        window.resize(window.minimumSize())
+        for _ in range(2):
+            for show, control in ((window.open_library, window.gpu), (window.open_chat, window.view.thinking)):
+                show()
+                self.app.processEvents()
+                initial = control.isChecked()
+                control.setFocus(Qt.FocusReason.TabFocusReason)
+                QTest.keyClick(control, Qt.Key.Key_Space)
+                self.assertEqual(control.isChecked(), not initial)
+                self.assertGreaterEqual(control.height(), 24)
+                QTest.mouseClick(control, Qt.MouseButton.LeftButton, pos=QPoint(38, control.height() // 2))
+                self.assertEqual(control.isChecked(), initial)
+            window.appearance.click()
 
     def test_settings_reopens_with_update_state(self):
         self.window.packaged = True

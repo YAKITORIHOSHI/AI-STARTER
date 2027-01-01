@@ -32,7 +32,7 @@ The sidebar remembers workspace folders and groups chats by absolute directory. 
 
 Qt text widgets provide selection in prompts, replies, and the composer. The three-dot menus provide prompt restoration and reply copying. Markdown rendering batches redraws while streaming and flushes the final update immediately. `QThread` tasks report model, reply, download, and update events with queued signals. The existing inference protocol and file formats also support previously saved data.
 
-Qt applies warm glass surfaces and orange and red action colors. The title-bar toggle changes the active palette in place and persists the choice. Its icon shows the current palette (sun for light, moon for dark). The accessible label describes the action. The app and installer share the blue and violet icon.
+Qt applies warm glass surfaces and orange and red action colors. The title-bar toggle changes the active palette in place and persists the choice. Its icon shows the current palette (sun for light, moon for dark). The accessible label describes the action. Use GPU and Thinking share a native Qt checkbox with a rounded indicator and a painted checkmark in both palettes. The app and installer share the blue and violet icon.
 
 The Qt title bar and dialogs use the platform's window management. Scrollbar gutters reserve space and reveal the thumb on pointer entry. Live activity sits below the transcript on the assistant side while a reply is in progress.
 

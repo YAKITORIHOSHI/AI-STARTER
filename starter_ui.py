@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QPushButton, QScrollBar,
-    QStyle, QStyleOptionComboBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QPushButton, QScrollBar,
+    QStyle, QStyleOptionButton, QStyleOptionComboBox, QVBoxLayout, QWidget,
 )
 
 
@@ -67,6 +67,17 @@ def stylesheet(p):
     #primary {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffc295, stop:1 #ff873e);
         color: #2b1408; border-color: #ffbb8c; }}
     #primary:hover {{ background: #ffb07a; }}
+    QCheckBox {{ spacing: 8px; min-height: 26px; font-weight: 600; }}
+    QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px;
+        border: 1px solid {p.muted}; background: {p.field}; }}
+    QCheckBox::indicator:unchecked:hover {{ background: {p.bubble}; border-color: {p.accent}; }}
+    QCheckBox::indicator:checked {{
+        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffc295, stop:1 #ff873e);
+        border-color: {p.accent}; }}
+    QCheckBox::indicator:checked:hover {{ background: #ffb07a; }}
+    QCheckBox::indicator:focus {{ border: 2px solid {p.text}; width: 14px; height: 14px; }}
+    QCheckBox:disabled {{ color: {p.muted}; }}
+    QCheckBox::indicator:disabled {{ border-color: {p.border}; background: {p.panel}; }}
     #danger {{ color: {p.error}; background: {p.danger}; }}
     #nav {{ text-align: left; background: transparent; border-color: transparent; padding: 7px 10px; }}
     #nav:hover, #nav:focus {{ border-color: {p.border}; background: {p.panel}; }}
@@ -141,6 +152,26 @@ def appearance_icon(light, color):
         painter.drawPath(moon)
     painter.end()
     return QIcon(pixmap)
+
+
+class CheckBox(QCheckBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isChecked():
+            return
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        box = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(QRectF(box).center())
+        ink = QColor('#2b1408') if self.isEnabled() else option.palette.color(QPalette.ColorRole.WindowText)
+        painter.setPen(QPen(ink, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        tick = QPainterPath(QPointF(-4, 0))
+        tick.lineTo(-1, 3)
+        tick.lineTo(4.5, -3)
+        painter.drawPath(tick)
+        painter.end()
 
 
 class Dropdown(QComboBox):
