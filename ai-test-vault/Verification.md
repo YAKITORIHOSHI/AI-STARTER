@@ -1,5 +1,11 @@
 # Verification
 
+## AI Starter 0.5.3
+
+- All 69 tests passed on Ubuntu and Windows in the [release workflow](https://github.com/YAKITORIHOSHI/AI-STARTER/actions/runs/53185787337). Ubuntu also passed the X11 tests. GitHub published both platform installers after checking the Debian app launch and the Windows install and relaunch.
+- The official Debian package upgraded a local 0.5.0 installation to 0.5.3. The updater selected the correct asset on both platforms and verified the downloaded Debian package against GitHub's SHA-256 digest.
+- The installed Linux app reopened a saved chat and pinned another workspace while the chat remained active. A live lookup for `ESP32-DevKitC-1` with Qwen2.5 Coder 7B on Vulkan loaded 29 of 29 GPU layers and displayed Espressif's guide below the completed response. Both theme choices persisted, and Settings opened and closed.
+
 ## AI Starter 0.5.2
 
 - Windows passed the test suite and the Inno Setup install and launch check. Ubuntu passed the offscreen tests. The X11 check failed because Qt's `xcb` plugin also needs `libxcb-shape0`. Version 0.5.3 includes that dependency in the Debian package and verifies X11 before building.
