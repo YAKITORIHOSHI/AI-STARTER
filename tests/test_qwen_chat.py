@@ -8,7 +8,8 @@ from threading import Event
 import tkinter as tk
 from unittest.mock import Mock, patch
 
-from model_library import remember_loaded_model
+from chat_history import load_chat
+from model_library import read_settings, remember_loaded_model
 from qwen_chat import (
     CONTEXT_TOKENS, CONTINUE_PROMPT, ChatWindow, LocalModel, MARKDOWN, SKILL_CHARS, chat_messages, markdown_spans,
     gpu_available, mcu_skills, reference_excerpt, reply_parts, thinking_options,
@@ -27,10 +28,12 @@ class ChatTest(unittest.TestCase):
             patch("qwen_chat.MODEL_DIR", Path(folder)),
             patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
             patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
+            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
             patch("qwen_chat.APP_VERSION", ""),
         ):
             app = ChatWindow(root, "llama-server")
             root.geometry("880x600")
+            app.ready = True
             app.open_chat()
             app.stop_button.state(["!disabled"])
             app.stop_button.pack(side="left", padx=(0, 7))
@@ -71,6 +74,7 @@ class ChatTest(unittest.TestCase):
                 patch("qwen_chat.MODEL_DIR", directory),
                 patch("qwen_chat.MODEL_REGISTRY", directory / "added-models.json"),
                 patch("qwen_chat.APP_SETTINGS", directory / "settings.json"),
+                patch("qwen_chat.HISTORY_DIR", directory / "history"),
                 patch("qwen_chat.APP_VERSION", ""),
                 patch.object(root, "after") as schedule,
             ):
@@ -127,11 +131,10 @@ class ChatTest(unittest.TestCase):
             patch("qwen_chat.MODEL_DIR", Path(folder)),
             patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
             patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
+            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
             patch("qwen_chat.APP_VERSION", ""),
             patch("qwen_chat.gpu_available", return_value=True) as detect,
         ):
-            from model_library import read_settings
-
             app = ChatWindow(root, "llama-server")
             self.assertTrue(app.use_gpu.get())
             detect.assert_called_once_with("llama-server")
@@ -142,6 +145,76 @@ class ChatTest(unittest.TestCase):
                 app.gpu_button.invoke()
                 self.assertIs(read_settings(Path(folder) / "settings.json")["use_gpu"], False)
                 load.assert_called_once_with(app.model_path, "Active model")
+
+    def test_sidebar_history_keeps_messages_through_compaction_and_reopens(self):
+        try:
+            root = tk.Tk(className="AIStarter")
+        except tk.TclError:
+            self.skipTest("A desktop display is required.")
+        self.addCleanup(root.destroy)
+        with (
+            TemporaryDirectory() as folder,
+            patch("qwen_chat.MODEL_DIR", Path(folder)),
+            patch("qwen_chat.MODEL_REGISTRY", Path(folder) / "added-models.json"),
+            patch("qwen_chat.APP_SETTINGS", Path(folder) / "settings.json"),
+            patch("qwen_chat.HISTORY_DIR", Path(folder) / "history"),
+            patch("qwen_chat.APP_VERSION", ""),
+            patch("qwen_chat.gpu_available", return_value=False),
+            patch("qwen_chat.threading.Thread") as worker,
+        ):
+            history = Path(folder) / "history"
+            app = ChatWindow(root, "llama-server")
+            app.ready, app.model = True, Mock()
+            app.model_path = Path(folder) / "local.gguf"
+            app.model_name.set("Test model")
+            app.open_chat()
+            app.show_approach.set(False)
+            app.attachments.append(Path(folder) / "sample.txt")
+            chat_id = app.chat["id"]
+            app.entry.insert("1.0", "First question")
+            app.send()
+            self.assertFalse(worker.call_args.kwargs["args"][3])
+            self.assertEqual(load_chat(history, chat_id)["messages"][0]["files"], ["sample.txt"])
+            self.assertEqual(load_chat(history, chat_id)["messages"][1]["status"], "pending")
+            self.assertTrue(app.history_list.instate(["disabled"]))
+            self.assertTrue(app.gpu_button.instate(["disabled"]))
+            app.new_chat()
+            self.assertEqual(app.chat["id"], chat_id)
+            app.updates.put(("text", "First answer"))
+            app.updates.put(("done", ""))
+            app.poll()
+
+            app.entry.insert("1.0", "Second question")
+            app.send()
+            app.entry.insert("1.0", "Queued question")
+            app.send()
+            self.assertEqual(load_chat(history, chat_id)["messages"][-1]["status"], "queued")
+            app.clear_queue()
+            app.updates.put(("compacted", ("Earlier conversation summary", [], 1)))
+            app.updates.put(("web_sources", (False, [("Example", "https://example.org")])))
+            app.updates.put(("text", "Second answer"))
+            app.updates.put(("finish_reason", "length"))
+            app.updates.put(("done", ""))
+            app.poll()
+
+            saved = load_chat(history, chat_id)
+            self.assertEqual([item["content"] for item in saved["messages"]],
+                             ["First question", "First answer", "Second question", "Second answer"])
+            self.assertEqual(saved["context"]["turns"], [["Second question", "Second answer"]])
+            self.assertEqual(saved["messages"][-1]["status"], "length")
+            app.new_chat()
+            app.history_list.selection_set(chat_id)
+            app.open_history()
+            self.assertEqual(app.chat_title.get(), "First question")
+            self.assertTrue(app.last_turn_used_web)
+            self.assertIn("First answer", app.transcript.get("1.0", "end"))
+            self.assertIn("Web sources", app.transcript.get("1.0", "end"))
+            app.continue_button.invoke()
+            app.stop_reply()
+            app.updates.put(("text", "A partial continuation"))
+            app.updates.put(("done", ""))
+            app.poll()
+            self.assertEqual(load_chat(history, chat_id)["messages"][-1]["status"], "stopped")
 
     def test_streaming_never_shows_partial_tags(self):
         approach = "Use a small example."

@@ -186,6 +186,8 @@ class StarterTheme:
         ]})])
         style.configure("Treeview.Heading", foreground=MUTED, font=(FONT, 10, "bold"), padding=(14, 8))
         style.map("Treeview", background=[("selected", SELECTED)], foreground=[("selected", TEXT)])
+        style.configure("History.Treeview", background=RAIL, fieldbackground=RAIL, rowheight=27,
+                        font=(FONT, 10), borderwidth=0)
 
     def configure_tracks(self):
         style = self.style
