@@ -59,11 +59,11 @@ class ChatViewTest(unittest.TestCase):
         reply = self.view.add_reply({'content': '', 'status': 'pending'}, 0)
         url = 'https://example.com/board'
         reply.data.update(sources=[('Board guide', url)], content='Board **specifications**')
-        reply.render(self.view.palette, True, busy=True)
+        reply.render(self.view.palette, busy=True)
         self.assertTrue(reply.sources.isHidden())
 
         reply.data['status'] = 'done'
-        reply.render(self.view.palette, True)
+        reply.render(self.view.palette)
         self.app.processEvents()
         self.assertTrue(reply.sources.isVisible())
         self.assertLess(reply.text.geometry().bottom(), reply.sources.geometry().top())

@@ -1,11 +1,13 @@
 """PySide6 surfaces, dialogs, and window controls for AI Starter."""
 
 from dataclasses import dataclass
+from math import cos, pi
+from time import monotonic
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QPushButton, QScrollBar,
+    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QProgressBar, QPushButton, QScrollBar,
     QStyle, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget,
 )
 
@@ -25,12 +27,14 @@ class Palette:
     error: str
     danger: str
     shine: str
+    disabled: str
+    disabled_border: str
 
 
 DARK = Palette('#152232', '#1e3248', '#263e56', '#182b40', '#55738f', '#f4f9ff', '#bbd0e5',
-               '#a1d8ff', '#2d4b69', '#3b6083', '#f4faff', '#385677', '#3b5875')
+               '#a1d8ff', '#2d4b69', '#3b6083', '#f4faff', '#385677', '#3b5875', '#92aac1', '#3d566f')
 LIGHT = Palette('#edf4fb', '#dae8f5', '#e4effa', '#f7fbff', '#90acc6', '#132d47', '#405f7a',
-                '#145785', '#d2e6f8', '#aecfeb', '#102e4d', '#bfd8f1', '#f9fcff')
+                '#145785', '#d2e6f8', '#aecfeb', '#102e4d', '#bfd8f1', '#f9fcff', '#627991', '#bdcfe0')
 
 
 def stylesheet(p):
@@ -58,32 +62,37 @@ def stylesheet(p):
         border: 1px solid {p.border}; border-radius: 12px; padding: 6px 12px;
         background: {p.field}; font-weight: 600;
     }}
-    QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background: {p.bubble}; }}
-    QComboBox {{ combobox-popup: 0; padding: 6px 7px 6px 10px; border-radius: 9px; font-weight: 500; }}
-    QComboBox:on, QComboBox:hover {{ border-color: {p.accent}; background: {p.bubble}; }}
+    QPushButton:enabled:hover, QToolButton:enabled:hover {{ background: {p.bubble}; }}
+    QComboBox {{ combobox-popup: 0; padding: 7px 2px 7px 8px; font-size: 13px; border-radius: 9px; font-weight: 500; }}
+    #composer QPushButton {{ padding-left: 10px; padding-right: 10px; }}
+    QComboBox:on, QComboBox:enabled:hover {{ border-color: {p.accent}; background: {p.bubble}; }}
     QComboBox::drop-down {{ subcontrol-origin: border; subcontrol-position: top right; width: 25px;
         border: none; background: transparent; }}
     QComboBox::down-arrow {{ image: none; width: 0px; height: 0px; }}
     QPushButton:pressed, QToolButton:pressed {{ background: {p.selected}; }}
     QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {p.accent}; }}
-    QPushButton:disabled, QToolButton:disabled, QComboBox:disabled {{ color: {p.muted}; background: {p.panel}; }}
     #primary {{ background: {p.text}; color: {p.background}; border-color: {p.text}; }}
-    #primary:hover, #primary:focus {{ background: {p.accent}; border-color: {p.accent}; }}
-    #primary:disabled {{ background: {p.panel}; color: {p.muted}; border-color: {p.border}; }}
+    #primary:enabled:hover, #primary:focus {{ background: {p.accent}; border-color: {p.accent}; }}
     QCheckBox {{ spacing: 8px; min-height: 26px; font-weight: 600; }}
     QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px;
         border: 1px solid {p.muted}; background: {p.field}; }}
-    QCheckBox::indicator:unchecked:hover {{ background: {p.bubble}; border-color: {p.accent}; }}
+    QCheckBox::indicator:enabled:unchecked:hover {{ background: {p.bubble}; border-color: {p.accent}; }}
     QCheckBox::indicator:checked {{
         background: #acd9fd;
         border-color: {p.accent}; }}
-    QCheckBox::indicator:checked:hover {{ background: #d4ecff; }}
+    QCheckBox::indicator:enabled:checked:hover {{ background: #d4ecff; }}
     QCheckBox::indicator:focus {{ border: 2px solid {p.text}; width: 14px; height: 14px; }}
-    QCheckBox:disabled {{ color: {p.muted}; }}
-    QCheckBox::indicator:disabled {{ border-color: {p.border}; background: {p.panel}; }}
     #danger {{ color: {p.error}; background: {p.danger}; }}
     #nav {{ text-align: left; background: transparent; border-color: transparent; padding: 7px 10px; }}
-    #nav:hover, #nav:focus {{ border-color: {p.border}; background: {p.panel}; }}
+    #nav:enabled:hover, #nav:focus {{ border-color: {p.border}; background: {p.panel}; }}
+    QPushButton:disabled, QToolButton:disabled, QComboBox:disabled, QCheckBox::indicator:disabled,
+    #primary:disabled, #danger:disabled {{
+        color: {p.disabled}; background: {p.rail}; border-color: {p.disabled_border};
+    }}
+    #nav:disabled {{ color: {p.disabled}; background: transparent; border-color: transparent; }}
+    QCheckBox:disabled, QMenu::item:disabled, QTreeWidget:disabled, QHeaderView::section:disabled {{
+        color: {p.disabled};
+    }}
     #chromeButton, #messageActions, #compact {{ padding: 2px 8px; border-radius: 9px; }}
     #messageActions {{ font-size: 16px; padding: 0px 6px; }}
     #messageActions::menu-indicator {{ image: none; width: 0px; }}
@@ -97,15 +106,16 @@ def stylesheet(p):
     QComboBox QAbstractItemView::item:selected {{ background: {p.selected}; color: {p.text}; }}
     QMenu::separator {{ height: 1px; background: {p.border}; margin: 4px 8px; }}
     QMenu::item {{ padding: 6px 16px; border-radius: 6px; }}
-    QMenu::item:selected {{ background: {p.selected}; }}
-    QMenu::item:disabled {{ color: {p.muted}; }}
+    QMenu::item:enabled:selected {{ background: {p.selected}; }}
     QPlainTextEdit, QTextEdit, QTextBrowser, QLineEdit {{ border: none; background: transparent;
         selection-background-color: {p.selected}; selection-color: {p.text}; }}
     QLineEdit, #settingsEditor {{ background: {p.field}; border: 1px solid {p.border}; border-radius: 9px; padding: 6px; }}
     QTreeWidget, QScrollArea {{ background: transparent; border: none; outline: none; }}
     QTreeWidget::item {{ padding: 4px; height: 24px; border-radius: 8px; }}
-    QTreeWidget::item:hover {{ background: {p.panel}; }}
-    QTreeWidget::item:selected {{ background: {p.selected}; color: {p.text}; }}
+    QTreeWidget::item:enabled:hover {{ background: {p.panel}; }}
+    QTreeWidget::item:enabled:selected {{ background: {p.selected}; color: {p.text}; }}
+    QTreeWidget::item:disabled {{ color: {p.disabled}; }}
+    QTreeWidget::item:disabled:selected {{ background: {p.disabled_border}; }}
     #workspaceTree::branch:selected {{ background: {p.rail}; }}
     #modelList::item {{ border-radius: 0px; }}
     QHeaderView::section {{ background: {p.panel}; color: {p.muted}; border: none; padding: 8px; }}
@@ -117,8 +127,7 @@ def stylesheet(p):
     QScrollBar[hoverReveal="true"][hovered="true"]::handle {{ background: {p.border}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; }}
     QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-    QProgressBar {{ background: {p.field}; border: none; border-radius: 4px; }}
-    QProgressBar::chunk {{ background: {p.accent}; border-radius: 4px; }}
+    QProgressBar {{ color: {p.accent}; background: transparent; border: none; font-weight: 600; font-size: 12px; }}
     """
 
 
@@ -160,6 +169,61 @@ def appearance_icon(light, color):
         painter.drawPath(moon)
     painter.end()
     return QIcon(pixmap)
+
+
+class ProgressBar(QProgressBar):
+    def __init__(self, name):
+        super().__init__()
+        self.setAccessibleName(name)
+        self.setFixedHeight(18)
+        self.timer = QTimer(self)
+        self.timer.setInterval(40)
+        self.timer.timeout.connect(self.update)
+        self.set_progress()
+
+    def set_progress(self, percent=None):
+        self.setRange(0, 0 if percent is None else 100)
+        if percent is not None:
+            self.setValue(percent)
+            self.timer.stop()
+        elif self.isVisible() and self.style().styleHint(QStyle.StyleHint.SH_Widget_Animate):
+            self.timer.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.maximum():
+            self.set_progress()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        ink = self.palette().windowText().color()
+        width = self.width()
+        if self.maximum():
+            painter.setPen(ink)
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self.text())
+            painter.setPen(Qt.PenStyle.NoPen)
+            width -= self.fontMetrics().horizontalAdvance('100%') + 10
+        count = max(1, width // (6 if width < 100 else 10))
+        step = width / count
+        phase = monotonic() / 2.1 if self.timer.isActive() else 0.5
+        for i in range(count):
+            position = (i + 0.5) / count
+            if self.maximum():
+                level = min(1, max(0, self.value() * count / 100 - i))
+            else:
+                level = (0.5 + 0.5 * cos(2 * pi * (position - phase))) ** 6
+            height = 4 + 10 * level
+            ink.setAlphaF(0.24 + 0.76 * level)
+            painter.setBrush(ink)
+            painter.drawRoundedRect(QRectF(i * step + 1.2, (self.height() - height) / 2,
+                                           step - 2.4, height), 2, 2)
+        painter.end()
 
 
 class CheckBox(QCheckBox):

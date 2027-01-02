@@ -4,14 +4,14 @@
 
 `run_qwen_chat.sh` starts `qt_starter.py` using the repository virtual environment when present. `ChatWindow` owns the Qt application state, active conversation, and message queue. `Task` uses `QThread` and queued signals for model preparation, replies, downloads, and updates. `ChatView` owns the transcript and composer. `starter_ui.py` supplies the two Qt palettes and modal dialog surfaces.
 
-`LocalModel` starts a `llama-server` child process, waits for its health endpoint, and streams reply chunks. Linux uses a temporary Unix socket. Windows uses a loopback port and a per-launch API key. GPU settings apply when starting the child, so a change reloads the active model. The vision reader is a separate local model that starts on the first image request.
+`LocalModel` starts a `llama-server` child process, waits for its health endpoint, reads optional reasoning effort levels from `/props`, and streams reply chunks. Linux uses a temporary Unix socket. Windows uses a loopback port and a per-launch API key. GPU settings apply when starting the child, so a change reloads the active model. The vision reader is a separate local model that starts on the first image request.
 
 ## Reply lifecycle
 
-1. On send, the app saves the user message and a pending or queued reply record. Queued requests keep their attachment paths, workspace, skill catalog or selection, and agent selection.
+1. On send, the app saves the user message and a pending or queued reply record. Queued requests keep their attachment paths, workspace, skill catalog or selection, agent selection and reasoning effort.
 2. The worker evaluates the prompt and web intent. The model planner receives the embedded pre-skill when it helps select a workspace skill or search query. The worker then reads the applicable local references and web excerpts. For local workspace turns it can request structured search, read, edit, create or run actions from `workspace_tools.py`. An approval signal carries a diff or argument list to the GUI. The worker checks cancellation while it waits. Results feed back into the local planner and final answer.
 3. The reply prompt carries both the embedded pre-skill and post-skill, along with relevant workspace guidance and evidence. The worker counts prompt tokens, compacts older turns when needed, and sends streamed text to the Qt view. A `QTimer` batches Markdown rendering.
-4. The app records the visible answer, approach, sources, generation speed and final status. A `length` finish offers **Continue**, which carries forward the exact end of the previous answer even if earlier turns are compacted.
+4. The app records the visible answer, sources, generation speed and final status. It ignores separate reasoning deltas and strips leading `<think>` and `<plan>` blocks. Older history files can still contain an undisplayed approach. A `length` finish offers **Continue**, which carries forward the exact end of the previous answer even if earlier turns are compacted.
 
 ## Local data
 

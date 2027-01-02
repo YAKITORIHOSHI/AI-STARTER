@@ -7,10 +7,10 @@ from PySide6.QtCore import QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontMetrics, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
-    QProgressBar, QScrollArea, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
-from starter_ui import DARK, CheckBox, Dropdown, HoverBar, button, label
+from starter_ui import DARK, Dropdown, HoverBar, ProgressBar, button, label
 
 AUTO_SKILL = 'Auto skill'
 NO_SKILL = 'No skill'
@@ -83,7 +83,11 @@ class Composer(QPlainTextEdit):
         super().keyPressEvent(event)
 
     def fit_height(self):
-        lines = sum(max(1, block.layout().lineCount()) for block in self.blocks())
+        lines = 0
+        for block in self.blocks():
+            lines += max(1, block.layout().lineCount())
+            if lines >= 8:
+                break
         self.setFixedHeight(self.fontMetrics().lineSpacing() * min(8, lines) + 10)
 
     def blocks(self):
@@ -118,10 +122,6 @@ class Reply(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(1, 1, 3, 4)
         layout.setSpacing(6)
-        self.approach = label('', 'secondary')
-        self.approach.setWordWrap(True)
-        self.approach.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.approach)
         header = QHBoxLayout()
         self.model_label = label(data.get('model') or 'Assistant', 'secondary')
         header.addWidget(self.model_label)
@@ -152,7 +152,7 @@ class Reply(QWidget):
             if index < len(self.codes):
                 QApplication.clipboard().setText(self.codes[index])
 
-    def render(self, palette, thinking, *, latest=True, busy=False):
+    def render(self, palette, *, latest=True, busy=False):
         reply = self.data
         sources = [] if busy else reply.get('sources', [])
         notes = reply.get('notices', [])
@@ -166,9 +166,6 @@ class Reply(QWidget):
             self.sources.setHtml(f'<span style="color:{palette.muted}">{"".join(references)}</span>')
             self.sources.fit_height()
         self.sources.setVisible(bool(sources or notes))
-        approach = reply.get('approach', '')
-        self.approach.setText(f'Approach\n{approach}')
-        self.approach.setVisible(thinking and bool(approach))
         content = reply['content']
         css = f'''<style>body {{ color:{palette.text}; }} a {{ color:{palette.accent}; }}
         th {{ background-color:{palette.bubble}; }} td {{ border:1px solid {palette.border}; }}
@@ -191,8 +188,6 @@ class Reply(QWidget):
         self.text.setHtml(css + html)
         self.text.fit_height()
         self.copy_action.setEnabled(finished and bool(content))
-        if self.restore_action is not None:
-            self.restore_action.setEnabled(not busy)
         self.continue_button.setVisible(latest and status == 'length' and not busy)
 
 
@@ -247,10 +242,8 @@ class ChatView(QWidget):
         self.activity.setObjectName('activity')
         active = QHBoxLayout(self.activity)
         active.setContentsMargins(9, 4, 9, 4)
-        busy = QProgressBar()
-        busy.setRange(0, 0)
-        busy.setTextVisible(False)
-        busy.setFixedSize(45, 6)
+        busy = ProgressBar('Reply in progress')
+        busy.setFixedWidth(54)
         active.addWidget(busy)
         self.status = label('', 'secondary')
         active.addWidget(self.status)
@@ -286,10 +279,12 @@ class ChatView(QWidget):
             field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             field.setMaximumWidth(162 if name == 'Skill' else 120)
             controls.addWidget(field)
-        self.thinking = CheckBox('Thinking')
-        self.thinking.setChecked(True)
-        self.thinking.toggled.connect(self.refresh_replies)
-        controls.addWidget(self.thinking)
+        self.effort = Dropdown()
+        self.effort.setAccessibleName('Reasoning effort')
+        self.effort.setFixedWidth(108)
+        self.effort.currentTextChanged.connect(lambda level: self.effort.setToolTip(f'Reasoning effort · {level}'))
+        self.effort.hide()
+        controls.addWidget(self.effort)
         controls.addStretch()
         self.stop = button('Stop', stop, 'danger')
         controls.addWidget(self.stop)
@@ -310,6 +305,13 @@ class ChatView(QWidget):
         self.set_scope({}, {}, False)
         self.scroll.hide()
 
+    def set_efforts(self, levels):
+        self.effort.clear()
+        for level in levels:
+            self.effort.addItem(level.upper(), level)
+        self.effort.setCurrentIndex(len(levels) - 1)
+        self.effort.setVisible(len(levels) > 1)
+
     def set_scope(self, skills, agents, workspace, skill='', agent=''):
         for field, values, chosen, empty, defaults in (
             (self.skills, skills, skill, 'Skill', (AUTO_SKILL, NO_SKILL)),
@@ -318,6 +320,8 @@ class ChatView(QWidget):
             field.clear()
             field.addItems([*defaults, *values] if values else [defaults[-1] if workspace else empty])
             field.setEnabled(bool(values))
+            if not values:
+                field.setToolTip(f'Open Settings to add {empty.lower()}s.' if workspace else 'Select a workspace first.')
             if chosen and field.findText(chosen) >= 0:
                 field.setCurrentText(chosen)
 
@@ -382,12 +386,12 @@ class ChatView(QWidget):
             details.setWordWrap(True)
             body.addWidget(details)
         action, menu = actions_button(row, 'Prompt actions')
-        restore = menu.addAction('Restore prompt', lambda: self.restore_prompt(index))
+        menu.addAction('Restore prompt', lambda: self.restore_prompt(index))
         line.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
         line.addWidget(bubble)
         measure = QFontMetrics(content.font())
         width = max(measure.horizontalAdvance(item.expandtabs()) for item in data['content'].split('\n'))
-        self.prompts.append((bubble, width, restore))
+        self.prompts.append((bubble, width, action))
         content.fit_height()
         self.append(row)
         self.resize_prompts()
@@ -399,12 +403,12 @@ class ChatView(QWidget):
         reply = Reply(data, index, self.restore_prompt, self.continue_reply)
         self.replies.append(reply)
         self.append(reply)
-        reply.render(self.palette, self.thinking.isChecked(), busy=not self.activity.isHidden())
+        reply.render(self.palette, busy=not self.activity.isHidden())
         return reply
 
-    def refresh_replies(self, *_):
+    def refresh_replies(self):
         for index, reply in enumerate(self.replies):
-            reply.render(self.palette, self.thinking.isChecked(), latest=index == len(self.replies) - 1,
+            reply.render(self.palette, latest=index == len(self.replies) - 1,
                          busy=self.activity.isVisible() and reply is self.replies[-1])
 
     def resizeEvent(self, event):

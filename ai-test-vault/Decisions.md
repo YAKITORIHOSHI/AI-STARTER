@@ -14,7 +14,9 @@ Wigolo proposes search results first. When none yields a readable matching page,
 
 ## Keep replies repeatable and respect the requested format
 
-Streaming uses seed 24 at temperature 0.3. Fiction requests use temperature 0.75 and a repetition penalty of 1.12. A minimum word request can trigger up to two continuations in the same answer. Changing the runtime, context or retrieved pages can still change the answer. Markdown is the default. Explicit raw-output requests suppress the approach prompt and the app removes a single enclosing code fence from the completed reply before saving it.
+Streaming uses seed 24 at temperature 0.3. Fiction requests use temperature 0.75 and a repetition penalty of 1.12. A minimum word request can trigger up to two continuations in the same answer. Changing the runtime, context or retrieved pages can still change the answer. Markdown is the default. For raw-output requests the app removes a single enclosing code fence from the completed reply before saving it.
+
+Enable thinking for every generated chat answer, including story continuations. Keep the trace out of the transcript. Use the loaded chat template’s advertised effort levels, default to the highest supported choice and hide the selector if fewer than two choices exist. Internal tasks such as structured tool routing and compaction use separate settings.
 
 ## Scope skills and agents to the selected workspace
 
@@ -24,7 +26,7 @@ The app bundles its pre-skill and post-skill with the model prompt. The pre-skil
 
 ## Keep the displayed transcript independent of model context
 
-Compaction summarizes older context to make room to reply. History preserves the displayed messages, attachment names, approach, and sources. The saved model context has its own summary and recent turn list. A chat switch clears queued prompts and current attachment chips. History files are plain JSON so both source and installed runs can read them.
+Compaction summarizes older context to make room to reply. History preserves the displayed messages, attachment names and sources. The saved model context has its own summary and recent turn list. A chat switch clears queued prompts and current attachment chips. History files are plain JSON so both source and installed runs can read them.
 
 The sidebar remembers workspace folders and groups chats by absolute directory. Pinning moves a workspace between **Projects** and **Pinned** and saves the preference in `settings.json`. General chats appear directly under **Recents**. Selecting a group starts a fresh chat and keeps the unsent draft. Selecting a saved chat loads that group's directory and refreshes its skill and agent catalog. **Restore prompt** in either message menu branches before the selected turn and rebuilds model context from that prefix. Historical attachment names remain in saved messages.
 
@@ -32,13 +34,13 @@ The sidebar remembers workspace folders and groups chats by absolute directory. 
 
 Qt text widgets provide selection in prompts, replies, and the composer. The three-dot menus provide prompt restoration and reply copying. Markdown rendering batches redraws while streaming and flushes the final update immediately. `QThread` tasks report model, reply, download, and update events with queued signals. The existing inference protocol and file formats also support previously saved data.
 
-Both themes use smoke-blue surfaces and contrasting primary controls. Reply actions and generation speed appear once streaming ends. Right-click a chat to rename, move or delete it. The title-bar toggle changes the active palette in place and persists the choice. Its icon shows the current palette (sun for light, moon for dark). The accessible label describes the action. Use GPU and Thinking share a native Qt checkbox with a rounded indicator and a painted checkmark in both palettes. The app and installer share the blue and violet icon.
+Both themes use smoke-blue surfaces and contrasting primary controls. Reply actions and generation speed appear once streaming ends. Right-click a chat to rename, move or delete it. The title-bar toggle changes the active palette in place and persists the choice. Its icon shows the current palette (sun for light, moon for dark). The accessible label describes the action. Unavailable controls dim in both themes. The progress bar shows measured percentages or a wave that animates when Qt permits motion. The app and installer share the blue and violet icon.
 
 The Qt title bar and dialogs use the platform's window management. Scrollbar gutters reserve space and reveal the thumb on pointer entry. Live activity sits below the transcript on the assistant side while a reply is in progress.
 
 ## Save device choice independently of model load
 
-When the runtime reports a GPU, GPU use defaults on for a fresh setup. A saved choice stays in effect. The app reloads the current model on toggle and reports the actual offloaded layer count. Packaged builds bundle Vulkan. `AI_STARTER_LLAMA_SERVER` selects an alternate executable such as the local CUDA build.
+When the runtime reports a GPU, GPU use defaults on for a fresh setup. A saved choice stays in effect. The app reloads the current model on toggle and reports the actual offloaded layer count. **Use HARDWARE ACCELERATION** retains the existing `use_gpu` setting. Automatic fitting splits layers between the GPU and CPU when VRAM is limited. Packaged builds bundle Vulkan. `AI_STARTER_LLAMA_SERVER` selects an alternate executable such as the local CUDA build.
 
 
 ## Review workspace changes and commands

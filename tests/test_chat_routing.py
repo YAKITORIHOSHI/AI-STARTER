@@ -292,4 +292,4 @@ class ChatRoutingTest(unittest.TestCase):
                 else:
                     browse.assert_called_once_with(cancel, **expected)
                 if question == "Hey":
-                    self.assertFalse(model.stream.call_args.args[-1])
+                    self.assertTrue(model.stream.call_args.args[-1])

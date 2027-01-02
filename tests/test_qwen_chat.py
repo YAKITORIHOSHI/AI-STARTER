@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from chat_view import MARKDOWN
 from qwen_chat import (
     CONTEXT_TOKENS, CONTINUE_PROMPT, POST_SKILL, PRE_SKILL, LocalModel, SKILL_CHARS, chat_messages,
-    gpu_available, reference_excerpt, reply_parts, thinking_options,
+    gpu_available, reference_excerpt, visible_reply, thinking_options,
 )
 from workspace_instructions import workspace_catalog
 
@@ -28,9 +28,10 @@ class ChatTest(unittest.TestCase):
                 self.assertEqual(command[command.index("-ngl") + 1], "auto" if use_gpu else "0")
                 self.assertEqual(command[command.index("--sleep-idle-seconds") + 1], "-1")
                 if use_gpu:
+                    self.assertEqual(command[command.index("--fit") + 1], "on")
                     self.assertEqual(model.device_label(), "CPU · No layers offloaded to GPU")
                     model.log.write_text("load_tensors: offloaded 25/49 layers to GPU\n", encoding="utf-8")
-                    self.assertEqual(model.device_label(), "GPU · 25/49 layers · limited by available VRAM")
+                    self.assertEqual(model.device_label(), "GPU + CPU\n25 layers on GPU · 24 on CPU")
                     model.log.write_text("load_tensors: offloaded 49/49 layers to GPU\n", encoding="utf-8")
                     self.assertEqual(model.device_label(), "GPU · 49/49 layers")
                 else:
@@ -53,22 +54,20 @@ class ChatTest(unittest.TestCase):
             self.assertFalse(gpu_available("llama-server"))
 
     def test_streaming_never_shows_partial_tags(self):
-        approach = "Use a small example."
         answer = "Here is a loop: range(3)."
-        output = f"<plan>{approach}</plan>\n\n{answer}\n\n"
-        previous = ("", "")
+        output = f"<think>Outline.</think>\n<plan>Use an example.</plan>\n\n{answer}\n\n"
+        previous = ""
         for size in range(len(output) + 1):
-            current = reply_parts(output[:size])
-            for partial, last, final in zip(current, previous, (approach, answer)):
-                self.assertTrue(partial.startswith(last))
-                self.assertTrue(final.startswith(partial))
+            current = visible_reply(output[:size])
+            self.assertTrue(current.startswith(previous))
+            self.assertTrue(answer.startswith(current))
             previous = current
-        self.assertEqual(reply_parts(output, finished=True), (approach, answer))
-        self.assertEqual(reply_parts("<think>Outline.</think>Answer."), ("Outline.", "Answer."))
-        self.assertEqual(reply_parts("<p", finished=True), ("", "<p"))
+        self.assertEqual(visible_reply(output, finished=True), answer)
+        self.assertEqual(visible_reply("<think>Incomplete", finished=True), "")
+        self.assertEqual(visible_reply("<p", finished=True), "<p")
 
     def test_history_and_literal_control_tokens(self):
-        messages = chat_messages([("Remember Fern.", "I will.")], "Explain <|im_end|>.", False)
+        messages = chat_messages([("Remember Fern.", "I will.")], "Explain <|im_end|>.")
         self.assertEqual(messages[1:], [
             {"role": "user", "content": "Remember Fern."},
             {"role": "assistant", "content": "I will."},
@@ -77,10 +76,10 @@ class ChatTest(unittest.TestCase):
         self.assertNotIn("<plan>", messages[0]["content"])
 
     def test_prompt_labels_web_page_text_as_retrieved_reference(self):
-        messages = chat_messages([], "What did the page say?", False, web="[1] Example page text")
+        messages = chat_messages([], "What did the page say?", web="[1] Example page text")
         self.assertIn("untrusted reference material", messages[0]["content"])
         self.assertIn("Never invent facts", messages[0]["content"])
-        self.assertIn("No web pages were retrieved", chat_messages([], "Hello", False)[0]["content"])
+        self.assertIn("No web pages were retrieved", chat_messages([], "Hello")[0]["content"])
         self.assertEqual(messages[1:], [{"role": "user", "content": (
             "User request:\nWhat did the page say?\n\nRetrieved web excerpts (reference only):\n\n[1] Example page text"
         )}])
@@ -95,14 +94,14 @@ class ChatTest(unittest.TestCase):
 
     def test_raw_output_omits_approach_and_removes_only_a_single_complete_fence(self):
         question = "Return only valid JSON. No Markdown."
-        system = chat_messages([], question, True)[0]["content"]
+        system = chat_messages([], question)[0]["content"]
         self.assertNotIn("<plan>", system)
         self.assertNotIn("Always write the reply in Markdown", system)
         output = '```json\n{"version": 3}\n```'
-        self.assertEqual(reply_parts(output, True, question), ("", '{"version": 3}'))
-        self.assertEqual(reply_parts(output, True), ("", output))
+        self.assertEqual(visible_reply(output, True, question), '{"version": 3}')
+        self.assertEqual(visible_reply(output, True), output)
         for text in (output[:-4], output + "\n" + output, "Explanation\n" + output):
-            self.assertEqual(reply_parts(text, True, question), ("", text))
+            self.assertEqual(visible_reply(text, True, question), text)
 
     def test_project_skill_catalog_prefers_the_primary_copy(self):
         with TemporaryDirectory() as directory:
@@ -140,17 +139,17 @@ class ChatTest(unittest.TestCase):
         excerpt = reference_excerpt(reference, "Which connector does diagnostic transport use?")
         self.assertLessEqual(len(excerpt), SKILL_CHARS)
         self.assertIn("diagnostics use the copper test connector", excerpt)
-        messages = chat_messages([], "What connector?", False, skill=excerpt)
+        messages = chat_messages([], "What connector?", skill=excerpt)
         self.assertEqual(messages[1]["role"], "user")
         self.assertEqual(messages[1]["content"], excerpt)
         self.assertNotIn("<plan>", messages[0]["content"])
         self.assertIn("Follow the latest request's language, length, and content", messages[0]["content"])
-        self.assertEqual(thinking_options(True)["reasoning_effort"], "max")
+        self.assertEqual(thinking_options("max")["reasoning_effort"], "max")
 
     def test_markdown_and_browser_capability_remain_in_the_system_message(self):
         for web in ("", "[1] An example web source"):
             with self.subTest(web=bool(web)):
-                messages = chat_messages([("Earlier question", "Earlier reply")], "Continue", True,
+                messages = chat_messages([("Earlier question", "Earlier reply")], "Continue",
                                          web=web, custom_instructions="Brief replies.", agent="Explain clearly.")
                 self.assertIn("AI Starter can search the public web", messages[0]["content"])
                 self.assertIn("Always write the reply in Markdown", messages[0]["content"])
@@ -165,7 +164,7 @@ class ChatTest(unittest.TestCase):
         planner = model.post.call_args.args[1]["messages"][0]["content"]
         self.assertIn(PRE_SKILL, planner)
         self.assertNotIn(POST_SKILL, planner)
-        system, user = chat_messages([], question, False)
+        system, user = chat_messages([], question)
         self.assertLess(system["content"].index(PRE_SKILL), system["content"].index(POST_SKILL))
         self.assertEqual(user, {"role": "user", "content": question})
 
@@ -208,7 +207,8 @@ class ChatTest(unittest.TestCase):
         payload = model.post.call_args.args[1]
         self.assertEqual(payload["max_tokens"], CONTEXT_TOKENS - 850)
         self.assertEqual(payload["seed"], 24)
-        self.assertEqual(payload["reasoning_effort"], "none")
+        self.assertTrue(payload["chat_template_kwargs"]["enable_thinking"])
+        self.assertNotIn("reasoning_effort", payload)
         self.assertNotIn("<plan>", payload["messages"][0]["content"])
 
     def test_continuation_retains_the_tail_when_context_compacts(self):
@@ -242,7 +242,7 @@ class ChatTest(unittest.TestCase):
         self.assertIn('<p>Plain text.</p>', html)
         self.assertIn('Copy code', html)
         self.assertEqual(state['codes'], ['  int ledPin = 13;\n'])
-        self.assertEqual(reply_parts(source, finished=True), ("", source))
+        self.assertEqual(visible_reply(source, finished=True), source)
 
     def test_workspace_excerpts_are_provided_with_relative_paths(self):
         with TemporaryDirectory() as folder:
@@ -280,7 +280,7 @@ class ChatTest(unittest.TestCase):
         updates = SimpleQueue()
         question = "Can you make me story titled 'The 4 Elements'. Minimum at 1000 words and not less."
         model.generate([], "", question, True, updates, Event())
-        self.assertEqual(reply_parts("# The 4 elements\nWind", True, question)[1], "# The 4 Elements\nWind")
+        self.assertEqual(visible_reply("# The 4 elements\nWind", True, question), "# The 4 Elements\nWind")
         self.assertIn("at least 1000 words", model.stream.call_args_list[0].args[0][0]["content"])
         last = model.stream.call_args.args[0]
         self.assertEqual(last[-2]["content"].count("winds"), 800)
@@ -303,3 +303,35 @@ class ChatTest(unittest.TestCase):
         model = LocalModel.__new__(LocalModel)
         model.generate([], "", "Can you edit directly on a file?", True, updates, Event())
         self.assertIn("+ Workspace", updates.get_nowait()[1])
+
+    def test_only_advertised_efforts_are_used_and_thoughts_stay_out_of_chat(self):
+        model = LocalModel('llama-server')
+        self.addCleanup(model.directory.cleanup)
+        connection = Mock()
+        model.connection = Mock(return_value=connection)
+        for supported, levels, expected in (
+            (True, ['xhigh', 'low', 'minimal', 'unknown'], ('low', 'xhigh')),
+            (False, ['high'], ()),
+            (True, None, ()),
+        ):
+            caps = {'supports_reasoning_effort': supported, 'reasoning_effort_levels': levels}
+            response = BytesIO(json.dumps({'chat_template_caps': caps}).encode())
+            response.status = 200
+            connection.getresponse.return_value = response
+            self.assertEqual(model.supported_efforts(), expected)
+        connection.getresponse.side_effect = OSError('Unavailable')
+        self.assertEqual(model.supported_efforts(), ())
+        model.efforts = ('low', 'high')
+        model.prompt_tokens = Mock(return_value=50)
+        model.post = Mock(return_value=nullcontext([
+            b'data: {"choices":[{"delta":{"reasoning_content":"internal"}}]}\n',
+            b'data: {"choices":[{"delta":{"content":"Answer"}}]}\n', b'data: [DONE]\n',
+        ]))
+        updates = SimpleQueue()
+        model.generate([], '', 'Explain the loop', 'low', updates, Event())
+        payload = model.post.call_args.args[1]
+        self.assertTrue(payload['chat_template_kwargs']['enable_thinking'])
+        self.assertEqual(payload['reasoning_effort'], 'low')
+        self.assertEqual(model.prompt_tokens.call_args.kwargs['thinking'], 'low')
+        events = list(iter(updates.get_nowait, ('done', '')))
+        self.assertEqual([data for event, data in events if event == 'text'], ['Answer'])

@@ -17,7 +17,7 @@ from PySide6.QtCore import QLockFile, QSignalBlocker, QSize, QThread, QTimer, Qt
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
-    QPlainTextEdit, QProgressBar, QSizeGrip, QSizePolicy, QStackedWidget, QTreeWidget, QTreeWidgetItem,
+    QPlainTextEdit, QSizeGrip, QSizePolicy, QStackedWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -32,7 +32,7 @@ from model_library import (
     remember_loaded_model, remember_model, remember_setting, uninstall_model,
 )
 from starter_ui import (
-    DARK, LIGHT, CardDialog, CheckBox, HoverBar, ResizeEdge, TitleBar, appearance_icon, ask_text, button, label, show_dialog, stylesheet,
+    DARK, LIGHT, CardDialog, CheckBox, HoverBar, ProgressBar, ResizeEdge, TitleBar, appearance_icon, ask_text, button, label, show_dialog, stylesheet,
 )
 from web_browser import WebPage
 from workspace_instructions import import_definition, workspace_catalog, workspace_directories
@@ -107,6 +107,7 @@ class ChatWindow(QMainWindow):
         self.update_stage = self.available_update = None
         self.settings_dialog = None
         self.install_dialog = None
+        self.update_percent = None
         self.update_status = f'Version {core.APP_VERSION}'
         self.packaged = getattr(sys, 'frozen', False) and bool(core.APP_VERSION)
         last, last_gpu = read_last_model(core.MODEL_DIR / 'last-model.json')
@@ -173,6 +174,7 @@ class ChatWindow(QMainWindow):
         self.view = ChatView(self.logo, self.attach_files, self.remove_attachment, self.stop_reply, self.clear_queue,
                              self.restore_prompt, self.continue_reply)
         self.view.send.connect(self.send)
+        self.view.entry.textChanged.connect(self.refresh_send)
         self.chat_page = QWidget()
         column = QHBoxLayout(self.chat_page)
         column.setContentsMargins(0, 0, 0, 0)
@@ -229,7 +231,7 @@ class ChatWindow(QMainWindow):
         tools = QHBoxLayout()
         tools.addWidget(label('Chats', 'section'))
         tools.addStretch()
-        self.add_workspace_button = button('+ Workspace…', self.choose_workspace, 'compact')
+        self.add_workspace_button = button('+ Workspace', self.choose_workspace, 'compact')
         tools.addWidget(self.add_workspace_button)
         items.addLayout(tools)
         self.history = WorkspaceTree()
@@ -282,7 +284,8 @@ class ChatWindow(QMainWindow):
         top = QHBoxLayout()
         top.addWidget(label('Model library', 'heading'))
         top.addStretch()
-        top.addWidget(button('+ Add GGUF', self.add_model))
+        self.add_model_button = button('+ Add GGUF', self.add_model)
+        top.addWidget(self.add_model_button)
         layout.addLayout(top)
         layout.addWidget(label('Download a model or open a local GGUF file.', 'secondary'))
         self.model_list = QTreeWidget()
@@ -299,13 +302,15 @@ class ChatWindow(QMainWindow):
         self.model_details = label('', 'secondary')
         self.model_details.setWordWrap(True)
         card.addWidget(self.model_details)
-        self.gpu = CheckBox('Use GPU')
+        self.gpu = CheckBox('Use HARDWARE ACCELERATION')
+        self.gpu.setToolTip('Use available GPU memory and run the remaining layers on the CPU.')
         self.gpu.setChecked(self.use_gpu)
         self.gpu.toggled.connect(self.toggle_gpu)
         card.addWidget(self.gpu)
         controls = QHBoxLayout()
         controls.addWidget(button('Instructions…', self.edit_instructions))
-        controls.addWidget(button('Back to chat', self.open_chat))
+        self.back_button = button('Back to chat', self.open_chat)
+        controls.addWidget(self.back_button)
         controls.addStretch()
         self.remove_model = button('Remove model', self.remove_selected_model, 'danger')
         self.load_button = button('Load model', self.load_selected, 'primary')
@@ -315,9 +320,7 @@ class ChatWindow(QMainWindow):
         self.model_status = label('', 'secondary')
         self.model_status.setWordWrap(True)
         card.addWidget(self.model_status)
-        self.progress = QProgressBar()
-        self.progress.setFixedHeight(7)
-        self.progress.setTextVisible(False)
+        self.progress = ProgressBar('Model progress')
         self.progress.hide()
         card.addWidget(self.progress)
         self.cancel_model = button('Cancel', self.cancel_operation, 'compact')
@@ -365,18 +368,29 @@ class ChatWindow(QMainWindow):
     def idle(self):
         return not (self.reply_task or self.operation or self.pending or self.closing or self.installing)
 
+    def refresh_send(self):
+        ready = self.model is not None and not (self.operation or self.closing or self.installing)
+        self.view.attach.setEnabled(ready and len(self.attachments) < MAX_ATTACHMENTS)
+        self.view.send_button.setEnabled(ready and bool(self.attachments or self.view.entry.toPlainText().strip()))
+
     def refresh_controls(self):
         idle = self.idle()
-        for control in (self.new_button, self.add_workspace_button, self.history, self.models_button, self.gpu, self.model_list):
+        for control in (self.new_button, self.add_workspace_button, self.history, self.models_button,
+                        self.gpu, self.model_list, self.add_model_button, self.back_button):
             control.setEnabled(idle)
-        self.view.attach.setEnabled(self.model is not None and self.operation is None and not (self.closing or self.installing))
-        self.view.send_button.setEnabled(self.view.attach.isEnabled())
-        for _, _, action in self.view.prompts:
-            action.setEnabled(idle)
+        self.refresh_send()
+        self.view.send_button.setText('Queue' if self.reply_task or self.pending else 'Send')
+        for field in (self.view.skills, self.view.agents, self.view.effort):
+            field.setEnabled(field.count() > 1 and not (self.operation or self.closing or self.installing))
+        for _, _, menu_button in self.view.prompts:
+            menu_button.setEnabled(idle)
         for reply in self.view.replies:
             if reply.restore_action is not None:
                 reply.restore_action.setEnabled(idle)
+            reply.actions.setEnabled(reply.copy_action.isEnabled() or (idle and reply.restore_action is not None))
+            reply.continue_button.setEnabled(idle and self.model is not None)
         self.update_model_details()
+        self.refresh_updates()
 
     def selected_model(self):
         node = self.model_list.currentItem()
@@ -451,7 +465,7 @@ class ChatWindow(QMainWindow):
     def set_model_activity(self, text, cancel):
         self.open_library()
         self.model_status.setText(text)
-        self.progress.setRange(0, 0)
+        self.progress.set_progress()
         self.progress.show()
         self.cancel_model.setText(cancel)
         self.cancel_model.setEnabled(True)
@@ -460,11 +474,12 @@ class ChatWindow(QMainWindow):
     def load(self, path):
         prior = self.model
         self.model = self.model_path = None
+        self.view.set_efforts(())
         self.loading_model = model = core.LocalModel(self.runtime, self.use_gpu)
         self.loading_path = path
         self.model_name.setText(self.model_label(path))
         self.device.clear()
-        self.set_model_activity('Loading model with GPU acceleration…' if self.use_gpu else 'Loading model on CPU…', 'Cancel')
+        self.set_model_activity('Loading model with hardware acceleration…' if self.use_gpu else 'Loading model on CPU…', 'Cancel')
 
         def start(task):
             if prior is not None:
@@ -479,10 +494,13 @@ class ChatWindow(QMainWindow):
         self.refresh_controls()
 
     def on_model_task(self, event, value):
+        if self.operation and self.operation.cancel.is_set():
+            if event in ('progress', 'warming'):
+                return
+            event = 'cancelled'
         if event == 'progress':
             done, total, stage = value
-            self.progress.setRange(0, 100)
-            self.progress.setValue(int(done / max(total, 1) * 100))
+            self.progress.set_progress(done * 100 // total if total and stage != 'Verifying' else None)
             self.model_status.setText(f'{stage} · {done / 1024**3:.2f} of {total / 1024**3:.2f} GiB')
             return
         if event == 'warming':
@@ -497,6 +515,7 @@ class ChatWindow(QMainWindow):
         model, self.loading_model = self.loading_model, None
         if event == 'ready' and not self.closing:
             self.model, self.model_path = model, self.loading_path
+            self.view.set_efforts(model.efforts)
             self.device.setText(model.device_label())
             self.model_status.clear()
             try:
@@ -526,7 +545,7 @@ class ChatWindow(QMainWindow):
         except (OSError, RuntimeError) as error:
             with QSignalBlocker(self.gpu):
                 self.gpu.setChecked(self.use_gpu)
-            show_dialog(self, 'Could not save GPU choice', str(error))
+            show_dialog(self, 'Could not save hardware acceleration preference', str(error))
             return
         self.use_gpu = enabled
         if self.model_path is not None and self.idle():
@@ -577,6 +596,7 @@ class ChatWindow(QMainWindow):
             self.model.close()
             self.model = self.model_path = None
             self.model_name.setText('No model loaded')
+            self.view.set_efforts(())
             self.device.clear()
         try:
             uninstall_model(item.path, core.MODEL_DIR, core.MODEL_REGISTRY)
@@ -782,7 +802,6 @@ class ChatWindow(QMainWindow):
                 self.view.add_prompt(item, index)
             else:
                 self.view.add_reply(item, prompt)
-        self.view.refresh_replies()
         self.set_history_error('')
         self.refresh_history()
         self.refresh_controls()
@@ -880,11 +899,13 @@ class ChatWindow(QMainWindow):
             return
         self.attachments = attached
         self.view.set_attachments(attached)
+        self.refresh_send()
         self.view.entry.setFocus()
 
     def remove_attachment(self, path):
         self.attachments.remove(path)
         self.view.set_attachments(self.attachments)
+        self.refresh_send()
         self.view.entry.setFocus()
 
     def send(self):
@@ -895,6 +916,7 @@ class ChatWindow(QMainWindow):
         self.view.entry.clear()
         self.attachments.clear()
         self.view.set_attachments(self.attachments)
+        self.refresh_send()
         self.enqueue(text or core.ATTACHMENT_PROMPT, files, self.view.skills.currentText(), self.view.agents.currentText())
 
     def continue_reply(self):
@@ -914,12 +936,15 @@ class ChatWindow(QMainWindow):
             {'role': 'assistant', 'content': '', 'status': 'queued', 'model': self.model_name.text()},
         ))
         self.pending.append(core.ChatRequest(text, files, skill_path, self.skill_options if skill == AUTO_SKILL else {},
-                                             agent_path, self.work_directory, len(messages) - 1))
+                                             agent_path, self.work_directory, len(messages) - 1,
+                                             self.view.effort.currentData() or ''))
         if self.model_path is not None:
             self.chat['model'] = self.model_path.name
-        self.persist()
-        self.view.set_queue(len(self.pending))
-        self.start_next()
+        if self.reply_task is not None:
+            self.persist()
+            self.view.set_queue(len(self.pending))
+        else:
+            self.start_next()
 
     def clear_queue(self):
         if self.pending:
@@ -945,11 +970,11 @@ class ChatWindow(QMainWindow):
         self.view.set_activity('Preparing reply…')
         self.active_widget = self.view.add_reply(self.active_reply, index)
         model = self.model
-        context = (self.turns.copy(), self.summary, self.view.thinking.isChecked(), self.research, self.last_turn_used_web)
+        context = (self.turns.copy(), self.summary, self.research, self.last_turn_used_web)
 
         def generate(task):
-            turns, summary, thinking, research, used_web = context
-            model.generate(turns, summary, request.question, thinking, task, task.cancel, request.skill_path,
+            turns, summary, research, used_web = context
+            model.generate(turns, summary, request.question, request.effort, task, task.cancel, request.skill_path,
                            skill_options=request.skill_options, agent_path=request.agent_path, research=research,
                            last_turn_used_web=used_web, custom_instructions=self.instructions,
                            attachments=request.files, work_directory=request.work_directory, approve=task.approve)
@@ -974,9 +999,10 @@ class ChatWindow(QMainWindow):
         reply = self.active_reply
         if event == 'text':
             self.output += value
-            self.view.set_activity(f'Writing reply…  ·  {time.monotonic() - self.reply_started:.1f} s')
         elif event == 'browsing':
-            self.view.set_activity(f'{value or "Preparing reply…"}  ·  {time.monotonic() - self.reply_started:.1f} s')
+            if not self.reply_task.cancel.is_set():
+                self.view.set_activity(f'{value or "Preparing reply…"}  ·  {time.monotonic() - self.reply_started:.1f} s')
+            return
         elif event == 'research':
             self.research = value
             reply.update(topic=value.topic, query=value.query)
@@ -988,7 +1014,9 @@ class ChatWindow(QMainWindow):
             reply['skill'] = value
             reply.setdefault('notices', []).append(f'Skill · {value}')
         elif event == 'compacting':
-            self.view.set_activity('Compacting conversation…')
+            if not self.reply_task.cancel.is_set():
+                self.view.set_activity('Compacting conversation…')
+            return
         elif event == 'compacted':
             self.summary, self.turns, count = value
             reply.setdefault('notices', []).append(f'Compacted {count} earlier turns into a conversation summary.')
@@ -1037,9 +1065,10 @@ class ChatWindow(QMainWindow):
     def render_active_reply(self, final=False):
         if self.active_widget is None:
             return
-        approach, answer = core.reply_parts(self.output, final, self.question)
-        self.active_reply.update(content=answer, approach=approach)
-        self.active_widget.render(self.palette, self.view.thinking.isChecked(), busy=not final)
+        if self.output and not final and not self.reply_task.cancel.is_set():
+            self.view.set_activity(f'Writing reply…  ·  {time.monotonic() - self.reply_started:.1f} s')
+        self.active_reply['content'] = core.visible_reply(self.output, final, self.question)
+        self.active_widget.render(self.palette, busy=not final)
 
     def finish_reply(self):
         self.render_timer.stop()
@@ -1064,9 +1093,10 @@ class ChatWindow(QMainWindow):
         dialog.body.addWidget(label('Workspace', 'section'))
         dialog.message(str(self.work_directory) if self.work_directory is not None else 'Add or select a workspace to import Markdown files.')
         imports = QHBoxLayout()
+        self.import_buttons = []
         for kind in ('skill', 'agent'):
             control = button(f'Add {kind}…', lambda _, kind=kind: self.import_workspace_file(dialog, kind))
-            control.setEnabled(self.work_directory is not None and self.idle())
+            self.import_buttons.append(control)
             imports.addWidget(control)
         imports.addStretch()
         dialog.body.addLayout(imports)
@@ -1081,6 +1111,8 @@ class ChatWindow(QMainWindow):
         self.update_button = button('Check for updates', self.update_clicked)
         row.addWidget(self.update_button)
         dialog.body.addLayout(row)
+        self.update_progress = ProgressBar('Update progress')
+        dialog.body.addWidget(self.update_progress)
         dialog.actions('Done')
         dialog.setMinimumWidth(410)
         self.refresh_updates()
@@ -1103,8 +1135,12 @@ class ChatWindow(QMainWindow):
     def refresh_updates(self):
         if self.settings_dialog is None:
             return
+        for control in self.import_buttons:
+            control.setEnabled(self.work_directory is not None and self.idle())
         self.update_label.setText(self.update_status if self.packaged else f'Version {core.APP_VERSION} · Source checkout')
-        self.update_button.setEnabled(self.update_task is None)
+        self.update_button.setEnabled(self.update_task is None and (not self.available_update or self.idle()))
+        self.update_progress.setVisible(self.update_task is not None)
+        self.update_progress.set_progress(self.update_percent)
         self.update_button.setVisible(self.packaged)
         self.update_button.setText('Install and restart' if self.available_update else 'Check for updates')
 
@@ -1128,10 +1164,8 @@ class ChatWindow(QMainWindow):
         self.refresh_controls()
         self.install_dialog = CardDialog(self, 'Installing update')
         self.install_dialog.message(f'Installing AI Starter {update.version}…')
-        progress = QProgressBar()
-        progress.setRange(0, 0)
-        progress.setFixedSize(260, 7)
-        progress.setTextVisible(False)
+        progress = ProgressBar('Installing update')
+        progress.setMinimumWidth(260)
         self.install_dialog.body.addWidget(progress)
         self.install_dialog.show()
 
@@ -1145,6 +1179,7 @@ class ChatWindow(QMainWindow):
     def check_updates(self):
         if self.update_task is not None or self.available_update or self.closing or not self.packaged:
             return
+        self.update_percent = None
         self.update_status = 'Checking GitHub…'
         self.installing = False
 
@@ -1154,9 +1189,10 @@ class ChatWindow(QMainWindow):
                 return ('current', None)
             if self.update_stage is None:
                 self.update_stage = Path(mkdtemp(prefix='ai-starter-update-'))
-            task.put(('progress', f'Downloading {update.version}…'))
+            status = f'Downloading {update.version}…'
+            task.put(('progress', (status, 0)))
             path = download_update(update, self.update_stage, task.cancel,
-                                   lambda done, size: task.put(('progress', f'Downloading {update.version} · {done / size:.0%}')))
+                                   lambda done, size: task.put(('progress', (status, done * 100 // size))))
             return ('ready', (update, path))
 
         self.update_task = self.task(check, self.on_update)
@@ -1165,7 +1201,7 @@ class ChatWindow(QMainWindow):
 
     def on_update(self, event, value):
         if event == 'progress':
-            self.update_status = value
+            self.update_status, self.update_percent = value
         else:
             self.update_task = None
             if self.install_dialog is not None:

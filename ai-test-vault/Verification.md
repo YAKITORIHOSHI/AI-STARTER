@@ -1,5 +1,11 @@
 # Verification
 
+## Changes after 0.6.0
+
+- All 97 tests passed offscreen and under X11 with Xvfb on Linux. Inspected both palettes at 880×600 and 1024×710, including the effort selector beside Stop and Queue, disabled controls and progress displays. The README screenshots use sample data.
+- The installed 14B Q5_K_M session reported 27 of 49 layers on the GPU. A separate Vulkan b12977 run with little free VRAM used CPU for all 49 layers and answered a calculation.
+- With reasoning separation enabled, Qwen2.5 Coder 7B Q4_K_M answered a calculation and searched a workspace. Its template advertised no selectable effort. A test template on the bundled server verified all five values through `/props` and `/apply-template`. No native five-level model was available to assess differences in reasoning.
+
 ## AI Starter 0.6.0
 
 - Linux source passed all 92 tests offscreen and under X11 with Xvfb. The smoke-blue chat and model library were inspected at 1024×710 and the composer with Stop visible at 880×600. Two consecutive launches with temporary settings verified that a second process requested activation, exited and left the first process to quit cleanly with a running worker.

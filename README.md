@@ -16,12 +16,14 @@ Both packages include the app, a local inference engine, and the browsing tools.
 ## Start a conversation
 
 1. Open **Model library**, choose a model, and select **Download and load**. **Qwen2.5 Coder 7B Q4_K_M** uses about 4.4 GiB of disk space and fits on GPUs with 8 GB of VRAM in typical use. Use **+ Add GGUF** for a model you already have.
-2. Type a message and press Enter. Use Shift+Enter for a new line. Activity appears on the assistant side of the conversation. **Send** queues messages while the model replies, and **Stop** ends the active reply.
+2. Type a message and press Enter. Use Shift+Enter for a new line. Activity appears on the assistant side of the conversation. **Send** becomes **Queue** while the model replies. **Stop** ends the active reply. Unavailable controls dim until you can use them again.
 3. AI Starter asks the model to reply in Markdown. Select text in your prompt or the assistant’s reply and press Ctrl+C. When the reply finishes, use the three-dot reply menu for **Copy reply** or the **Copy code** link on a code block. Ctrl+A selects the text in the focused draft or message. Hover the scroll edge to reveal its scroll bar.
 
 Model replies show generation speed in tokens per second when the runtime provides timing or token usage. For stories, try a request such as “Write a story titled ‘The Last Orchard’ with at least 1,000 words.” AI Starter checks the draft length and can continue it twice within the model context. The word count is an estimate. Model quality varies.
 
-Use **Thinking** to control whether the model is asked for a visible approach. Set preferences for response style, language, or format through **Instructions…** in the model library. The title bar shows a sun in light mode and a moon in dark mode. Select the icon to switch themes and save your choice.
+AI Starter automatically enables reasoning for chat replies on compatible models and hides the thinking trace. If the model advertises multiple effort levels, a menu beside Skill and Agent shows the supported choices from **LOW**, **MEDIUM**, **HIGH**, **XHIGH** and **MAX**. It starts at the highest available level when you load a model.
+
+Set preferences for response style, language, or format through **Instructions…** in the model library. The title bar shows a sun in light mode and a moon in dark mode. Select the icon to switch themes and save your choice.
 
 ## Find and reopen chats
 
@@ -35,17 +37,17 @@ Open **Settings** to check for updates. Installed copies also check GitHub in th
 
 ## Use the model library
 
-![AI Starter's light model library showing the Qwen Coder downloads, Use GPU, and custom instructions](assets/app-preview.png)
+![AI Starter's light model library showing an example download at 67% and the hardware acceleration control](assets/app-preview.png)
 
 The library lists the Qwen Coder downloads in [AI-LINKS](AI-LINKS) and shows which files are on disk. Select **Download and load** for a listed model, or **+ Add GGUF** to register a model already on your computer. You can pause and resume a download. **Uninstall model** frees the disk space used by a model in the app library. For GGUFs in other folders, **Remove from library** removes the entry and keeps the original file.
 
-**Use GPU** starts enabled when `llama-server` reports a supported GPU and there is no saved preference. Changing it saves your choice and reloads the active model immediately. The Windows and Debian packages include a Vulkan engine. The sidebar shows how many layers are on the GPU and when available VRAM limits offloading.
+**Use HARDWARE ACCELERATION** starts enabled when `llama-server` reports a supported GPU and there is no saved preference. Changing it saves your choice and reloads the active model immediately. The Windows and Debian packages include a Vulkan engine. When only part of a model fits in available VRAM, the GPU handles the layers that fit and the CPU handles the rest. The sidebar shows the split. Downloads show a percentage when the total size is known. A moving wave indicates work with no measured percentage.
 
 AI Starter restores the last successfully loaded model when you reopen the app. To use a different engine such as a CUDA build, set `AI_STARTER_LLAMA_SERVER` to its executable path before starting AI Starter.
 
 ## Work with local files
 
-Select **+ Workspace…** to add a directory and start a chat there. Workspace groups and pins are saved across launches. Opening a chat switches the model’s file, skill, and agent context to the directory for that group. Name a relative path such as `src/main.py` to prioritize that file.
+Select **+ Workspace** to add a directory and start a chat there. Workspace groups and pins are saved across launches. Opening a chat switches the model’s file, skill, and agent context to the directory for that group. Name a relative path such as `src/main.py` to prioritize that file.
 
 In a workspace, try “Search this project for SAMPLE_MS and show the line numbers” or “Change SAMPLE_MS in src/sensor.cpp from 5000 to 2500 and run the tests.” The local model can request up to six actions per turn. Reads and searches run automatically. You review a diff before each file change and the exact argument list before each command. Cancel declines the proposal and stops further actions for that turn. Earlier changes remain saved.
 
@@ -53,7 +55,7 @@ In a workspace, try “Search this project for SAMPLE_MS and show the line numbe
 
 Select **+ Attach** to include up to eight images or documents in a message. Select an attachment chip to remove it before sending. AI Starter reads text files, source code, CSV, DOCX, and PDFs with selectable text. The first image downloads the optional Qwen3-VL reader weights, which use about 2.3 GB of disk space. Attachment processing runs on your computer.
 
-Queued messages run in order and keep their attachments, workspace, and skill and agent choices.
+Queued messages run in order and keep their attachments, workspace, skill, agent and reasoning effort.
 
 ### Use workspace skills and agents
 

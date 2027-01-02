@@ -165,26 +165,29 @@ class DesktopTest(unittest.TestCase):
         window = self.window
         window.resize(window.minimumSize())
         window.model_name.setText('Qwen2.5 Coder 14B Instruct · Q5_K_M')
-        window.device.setText('GPU · 28/49 layers · limited by available VRAM')
+        window.device.setText('GPU + CPU\n27 layers on GPU · 22 on CPU')
         details = (window.model_name, window.device)
         self.wait(lambda: all(detail.height() >= detail.heightForWidth(detail.width()) for detail in details))
         for detail in details:
             self.assertGreater(detail.height(), detail.fontMetrics().height())
 
-    def test_checkboxes_accept_keyboard_and_label_clicks_in_both_themes(self):
+    def test_acceleration_accepts_keyboard_and_label_clicks_in_both_themes(self):
         window = self.window
         window.resize(window.minimumSize())
+        control = window.gpu
+        self.assertEqual(control.text(), 'Use HARDWARE ACCELERATION')
+        self.assertEqual(window.add_workspace_button.text(), '+ Workspace')
         for _ in range(2):
-            for show, control in ((window.open_library, window.gpu), (window.open_chat, window.view.thinking)):
-                show()
-                self.app.processEvents()
-                initial = control.isChecked()
-                control.setFocus(Qt.FocusReason.TabFocusReason)
-                QTest.keyClick(control, Qt.Key.Key_Space)
-                self.assertEqual(control.isChecked(), not initial)
-                self.assertGreaterEqual(control.height(), 24)
-                QTest.mouseClick(control, Qt.MouseButton.LeftButton, pos=QPoint(38, control.height() // 2))
-                self.assertEqual(control.isChecked(), initial)
+            window.open_library()
+            self.app.processEvents()
+            initial = control.isChecked()
+            control.setFocus(Qt.FocusReason.TabFocusReason)
+            QTest.keyClick(control, Qt.Key.Key_Space)
+            self.assertEqual(control.isChecked(), not initial)
+            self.assertGreaterEqual(control.height(), 24)
+            self.assertGreaterEqual(control.width(), control.sizeHint().width())
+            QTest.mouseClick(control, Qt.MouseButton.LeftButton, pos=QPoint(38, control.height() // 2))
+            self.assertEqual(control.isChecked(), initial)
             window.appearance.click()
 
     def test_settings_reopens_with_update_state(self):
@@ -349,3 +352,125 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(main(), 0)
             window.assert_not_called()
             client.return_value.connectToServer.assert_called_once()
+
+    def test_busy_controls_queue_effort_and_restore_after_stop(self):
+        window = self.window
+        view = window.view
+        window.model = Mock()
+        window.open_chat()
+        view.set_scope({'sample': None}, {}, True)
+        self.assertTrue(view.effort.isHidden())
+        view.set_efforts(core.EFFORTS)
+        window.refresh_controls()
+        self.assertEqual(view.effort.currentText(), 'MAX')
+        view.entry.setPlainText('  ')
+        self.assertFalse(view.send_button.isEnabled())
+        view.entry.setPlainText('First')
+        self.assertTrue(view.send_button.isEnabled())
+        started = Event()
+
+        def generate(*args, **kwargs):
+            started.set()
+            args[5].wait(3)
+            args[4].put(('done', None))
+
+        window.model.generate.side_effect = generate
+        view.send_button.click()
+        self.wait(started.is_set)
+        try:
+            self.assertEqual(window.model.generate.call_args.args[3], 'max')
+            self.assertEqual(view.send_button.text(), 'Queue')
+            self.assertFalse(view.send_button.isEnabled())
+            self.assertTrue(view.stop.isEnabled())
+            for _ in range(2):
+                for control in (window.models_button, window.history, window.add_workspace_button, window.new_button,
+                                view.agents, view.prompts[0][2]):
+                    self.assertFalse(control.isEnabled())
+                self.assertTrue(view.skills.isEnabled())
+                self.assertTrue(view.effort.isEnabled())
+                window.toggle_appearance()
+            view.effort.setCurrentText('MEDIUM')
+            view.entry.setPlainText('Second')
+            view.send_button.click()
+            view.effort.setCurrentText('LOW')
+            self.assertEqual(window.pending[0].effort, 'medium')
+            window.clear_queue()
+        finally:
+            window.stop_reply()
+            self.assertFalse(view.stop.isEnabled())
+            self.wait(lambda: not window.tasks)
+        self.assertEqual(view.send_button.text(), 'Send')
+        self.assertTrue(window.history.isEnabled())
+        self.assertTrue(view.prompts[0][2].isEnabled())
+        view.set_efforts(())
+        self.assertTrue(view.effort.isHidden())
+        self.assertIsNone(view.effort.currentData())
+
+    def test_model_progress_pausing_and_recovery(self):
+        window = self.window
+        window.operation = Mock(cancel=Event())
+        window.view.set_scope({'example': None}, {}, True)
+        window.set_model_activity('Downloading…', 'Pause download')
+        window.refresh_controls()
+        self.assertFalse(window.gpu.isEnabled())
+        self.assertFalse(window.view.skills.isEnabled())
+        self.assertFalse(window.back_button.isEnabled())
+        self.assertFalse(window.add_model_button.isEnabled())
+        self.assertTrue(window.cancel_model.isEnabled())
+        window.on_model_task('progress', (3, 8, 'Downloading'))
+        self.assertEqual(window.progress.value(), 37)
+        self.assertFalse(window.progress.timer.isActive())
+        window.on_model_task('progress', (8, 8, 'Verifying'))
+        self.assertEqual(window.progress.maximum(), 0)
+        window.cancel_model.click()
+        window.on_model_task('warming', None)
+        self.assertEqual(window.model_status.text(), 'Stopping…')
+        self.assertFalse(window.cancel_model.isEnabled())
+        window.on_model_task('cancelled', None)
+        self.assertTrue(window.progress.isHidden())
+        self.assertFalse(window.progress.timer.isActive())
+        self.assertTrue(window.gpu.isEnabled())
+        self.assertTrue(window.view.skills.isEnabled())
+        window.operation = Mock(cancel=Event())
+        window.set_model_activity('Loading…', 'Cancel')
+        window.refresh_controls()
+        window.on_model_task('error', 'Could not load')
+        self.assertEqual(window.model_status.text(), 'Could not load')
+        self.assertTrue(window.back_button.isEnabled())
+        self.assertTrue(window.add_model_button.isEnabled())
+
+    def test_attachment_only_send_and_limit(self):
+        window = self.window
+        window.model = Mock()
+        files = [str(self.directory / f'file-{i}.txt') for i in range(8)]
+        with patch.object(QFileDialog, 'getOpenFileNames', return_value=(files, '')):
+            window.attach_files()
+        self.assertFalse(window.view.attach.isEnabled())
+        self.assertTrue(window.view.send_button.isEnabled())
+        for path in list(window.attachments):
+            window.remove_attachment(path)
+        self.assertTrue(window.view.attach.isEnabled())
+        self.assertFalse(window.view.send_button.isEnabled())
+
+    def test_settings_follow_active_task_and_update_progress(self):
+        window = self.window
+        window.packaged = True
+        window.work_directory = self.directory
+        window.reply_task = Mock()
+        window.update_task = Mock()
+
+        def check_settings():
+            window.on_update('progress', ('Downloading…', 45))
+            self.assertFalse(window.update_progress.isHidden())
+            self.assertEqual(window.update_progress.value(), 45)
+            window.on_update('result', ('ready', (Mock(version='1.0.0'), Path('test.deb'))))
+            self.assertTrue(window.update_progress.isHidden())
+            self.assertFalse(window.update_button.isEnabled())
+            self.assertFalse(window.import_buttons[0].isEnabled())
+            window.reply_task = None
+            window.refresh_controls()
+            self.assertTrue(window.update_button.isEnabled())
+            self.assertTrue(window.import_buttons[0].isEnabled())
+
+        with patch('qt_starter.CardDialog.exec', side_effect=check_settings):
+            window.show_settings()
