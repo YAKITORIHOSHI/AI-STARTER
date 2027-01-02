@@ -138,14 +138,13 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
             --notes-file - installers/*.exe installers/*.deb <<'NOTES'
-          AI Starter 0.6.0 adds local coding tools and a smoke-blue desktop theme.
+          AI Starter 0.6.1 enables automatic reasoning for compatible models and makes it easier to see what the app is doing.
 
-          - Choose a workspace to search source files, inspect code, create files, apply edits and run commands. Review each change or command first. Approved programs run with your account permissions and can access files outside the workspace.
-          - Right-click a chat to rename, delete or move it. Moving a chat keeps its history and changes the folder used for future requests.
-          - A second launch activates the existing window. Shutdown waits for background tasks to finish.
-          - Reply menus appear after streaming. Model replies show generation speed in tokens per second.
-          - Both themes use smoke blue. Skill and Agent menus have wider lists and clearer selection.
-          - Improved instructions distinguish advice from action. Stories with an explicit word minimum can continue automatically.
+          - The Thinking checkbox and visible approach are gone. When a model offers multiple reasoning levels, choose from its supported levels beside Skill and Agent. The highest available level is selected when you load the model.
+          - Send changes to Queue while a reply is in progress. Each queued message keeps the reasoning level you selected.
+          - Unavailable controls dim in both smoke-blue themes. The sidebar button now reads **+ Workspace**.
+          - **Use HARDWARE ACCELERATION** keeps your previous GPU preference. When a model runs across the GPU and CPU, the sidebar shows how many layers each handles.
+          - A segmented progress bar shows download percentages. A moving wave marks tasks with no measured percentage, including model loading and reply generation.
 
           Download the Windows x64 setup executable or the Linux amd64 Debian package below.
           NOTES

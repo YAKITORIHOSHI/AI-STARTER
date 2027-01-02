@@ -2,7 +2,7 @@
 
 AI Starter is a PySide6 desktop app for running local GGUF models. Version `0.6.0` adds reviewed workspace actions, smoke-blue menus and themes, generation speed, story length checks and a single desktop instance per data directory. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
 
-Changes since 0.6.0 are unreleased. Chat requests enable reasoning automatically. The composer shows effort levels only when the loaded template offers a choice. Disabled controls dim, Send becomes Queue during replies, and the library shows hardware acceleration, the GPU/CPU layer split and segmented progress.
+Version `0.6.1` updates the composer, hardware status and progress displays. Chat requests enable reasoning automatically. The composer shows effort levels only when the loaded template offers a choice. Disabled controls dim, Send becomes Queue during replies, and the library shows hardware acceleration, the GPU/CPU layer split and segmented progress.
 
 ```bash
 ./run_qwen_chat.sh

@@ -1,6 +1,6 @@
 # Verification
 
-## Changes after 0.6.0
+## AI Starter 0.6.1
 
 - All 97 tests passed offscreen and under X11 with Xvfb on Linux. Inspected both palettes at 880×600 and 1024×710, including the effort selector beside Stop and Queue, disabled controls and progress displays. The README screenshots use sample data.
 - The installed 14B Q5_K_M session reported 27 of 49 layers on the GPU. A separate Vulkan b12977 run with little free VRAM used CPU for all 49 layers and answered a calculation.
