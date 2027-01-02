@@ -14,7 +14,7 @@ Wigolo proposes search results first. When none yields a readable matching page,
 
 ## Keep replies repeatable and respect the requested format
 
-Streaming uses seed 24 at temperature 0.3. Changing the runtime, context or retrieved pages can still change the answer. Markdown is the default. Explicit raw-output requests suppress the approach prompt and the app removes a single enclosing code fence from the completed reply before saving it.
+Streaming uses seed 24 at temperature 0.3. Fiction requests use temperature 0.75 and a repetition penalty of 1.12. A minimum word request can trigger up to two continuations in the same answer. Changing the runtime, context or retrieved pages can still change the answer. Markdown is the default. Explicit raw-output requests suppress the approach prompt and the app removes a single enclosing code fence from the completed reply before saving it.
 
 ## Scope skills and agents to the selected workspace
 
@@ -32,10 +32,17 @@ The sidebar remembers workspace folders and groups chats by absolute directory. 
 
 Qt text widgets provide selection in prompts, replies, and the composer. The three-dot menus provide prompt restoration and reply copying. Markdown rendering batches redraws while streaming and flushes the final update immediately. `QThread` tasks report model, reply, download, and update events with queued signals. The existing inference protocol and file formats also support previously saved data.
 
-Qt applies warm glass surfaces and orange and red action colors. The title-bar toggle changes the active palette in place and persists the choice. Its icon shows the current palette (sun for light, moon for dark). The accessible label describes the action. Use GPU and Thinking share a native Qt checkbox with a rounded indicator and a painted checkmark in both palettes. The app and installer share the blue and violet icon.
+Both themes use smoke-blue surfaces and contrasting primary controls. Reply actions and generation speed appear once streaming ends. Right-click a chat to rename, move or delete it. The title-bar toggle changes the active palette in place and persists the choice. Its icon shows the current palette (sun for light, moon for dark). The accessible label describes the action. Use GPU and Thinking share a native Qt checkbox with a rounded indicator and a painted checkmark in both palettes. The app and installer share the blue and violet icon.
 
 The Qt title bar and dialogs use the platform's window management. Scrollbar gutters reserve space and reveal the thumb on pointer entry. Live activity sits below the transcript on the assistant side while a reply is in progress.
 
 ## Save device choice independently of model load
 
 When the runtime reports a GPU, GPU use defaults on for a fresh setup. A saved choice stays in effect. The app reloads the current model on toggle and reports the actual offloaded layer count. Packaged builds bundle Vulkan. `AI_STARTER_LLAMA_SERVER` selects an alternate executable such as the local CUDA build.
+
+
+## Review workspace changes and commands
+
+Only a structured planner response can request a tool. Chat prose and code fences never execute. Built-in reads and searches use the active workspace. Each write needs approval of a specific diff and a fresh check of the file. Commands require separate approval of the argument list. They run with the user’s normal OS permissions, including access outside the working directory. Declining an action ends the tool loop.
+
+A lock under the platform data directory prevents a duplicate instance. A local Qt socket requests activation. The Unix updater launches its replacement after releasing the lock. The application quit handler cancels and joins worker threads before Qt destroys their parent window.

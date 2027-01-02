@@ -271,3 +271,35 @@ class ChatTest(unittest.TestCase):
             self.assertNotIn("PRIVATE_VALUE", prompt)
             self.assertNotIn("link.py", prompt)
             self.assertNotIn("outside_value", prompt)
+
+    def test_story_minimum_counts_body_and_continues_short_drafts(self):
+        model = LocalModel.__new__(LocalModel)
+        model.prompt_tokens = Mock(return_value=300)
+        model.stream = Mock(side_effect=[iter(["# The 4 Elements\n" + "winds " * 800]),
+                                         iter(["waves " * 150]), iter(["flames " * 50])])
+        updates = SimpleQueue()
+        question = "Can you make me story titled 'The 4 Elements'. Minimum at 1000 words and not less."
+        model.generate([], "", question, True, updates, Event())
+        self.assertEqual(reply_parts("# The 4 elements\nWind", True, question)[1], "# The 4 Elements\nWind")
+        self.assertIn("at least 1000 words", model.stream.call_args_list[0].args[0][0]["content"])
+        last = model.stream.call_args.args[0]
+        self.assertEqual(last[-2]["content"].count("winds"), 800)
+        self.assertIn("50 more words", last[-1]["content"])
+        self.assertIn(("notice", "1,000 story words"), list(iter(updates.get_nowait, ("done", ""))))
+
+    def test_speed_uses_server_timings_even_with_empty_usage_chunk(self):
+        model = LocalModel.__new__(LocalModel)
+        model.post = Mock(return_value=nullcontext([
+            b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n',
+            b'data: {"choices":[],"timings":{"predicted_per_second":12.75}}\n',
+            b'data: [DONE]\n',
+        ]))
+        rates = []
+        self.assertEqual(list(model.stream([], Event(), 100, on_speed=rates.append)), ["Hello"])
+        self.assertEqual(rates, [12.75])
+
+    def test_general_edit_capability_question_explains_workspace(self):
+        updates = SimpleQueue()
+        model = LocalModel.__new__(LocalModel)
+        model.generate([], "", "Can you edit directly on a file?", True, updates, Event())
+        self.assertIn("+ Workspace", updates.get_nowait()[1])

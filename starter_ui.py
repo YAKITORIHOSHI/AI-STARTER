@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QPushButton, QScrollBar,
-    QStyle, QStyleOptionButton, QStyleOptionComboBox, QVBoxLayout, QWidget,
+    QStyle, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget,
 )
 
 
@@ -27,10 +27,10 @@ class Palette:
     shine: str
 
 
-DARK = Palette('#100d0c', '#181311', '#251c18', '#1a1412', '#654334', '#fff6ef', '#d0b6a8',
-               '#ffae78', '#42251c', '#603324', '#ff9c90', '#471f1d', '#382a23')
-LIGHT = Palette('#f9f3ef', '#f1e7de', '#fff9f5', '#fbf0e7', '#caa994', '#2e201a', '#665248',
-                '#8f4019', '#fae4d2', '#f1c7a5', '#962d22', '#fae0db', '#ffffff')
+DARK = Palette('#152232', '#1e3248', '#263e56', '#182b40', '#55738f', '#f4f9ff', '#bbd0e5',
+               '#a1d8ff', '#2d4b69', '#3b6083', '#f4faff', '#385677', '#3b5875')
+LIGHT = Palette('#edf4fb', '#dae8f5', '#e4effa', '#f7fbff', '#90acc6', '#132d47', '#405f7a',
+                '#145785', '#d2e6f8', '#aecfeb', '#102e4d', '#bfd8f1', '#f9fcff')
 
 
 def stylesheet(p):
@@ -41,8 +41,10 @@ def stylesheet(p):
         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p.shine}, stop:0.36 {p.panel}, stop:1 {p.panel});
         border: 1px solid {p.border}; border-radius: 17px;
     }}
-    #sidebar {{ background: {p.rail}; border: 1px solid {p.border}; border-radius: 18px; }}
-    #titleBar {{ border-radius: 14px; }}
+    #sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0.65, y2:1,
+        stop:0 {p.shine}, stop:0.32 {p.rail}, stop:0.8 {p.rail}, stop:1 {p.panel}); border: 1px solid {p.border}; border-radius: 18px; }}
+    #titleBar {{ border-radius: 14px;
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p.rail}, stop:0.72 {p.shine}, stop:1 {p.panel}); }}
     #activity {{ border-radius: 13px; }}
     #prompt {{ background: {p.bubble}; border: 1px solid {p.border}; border-radius: 17px; }}
     #heading {{ font-size: 23px; font-weight: 700; }}
@@ -57,24 +59,25 @@ def stylesheet(p):
         background: {p.field}; font-weight: 600;
     }}
     QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background: {p.bubble}; }}
-    QComboBox {{ padding-left: 10px; padding-right: 5px; }}
+    QComboBox {{ combobox-popup: 0; padding: 6px 7px 6px 10px; border-radius: 9px; font-weight: 500; }}
+    QComboBox:on, QComboBox:hover {{ border-color: {p.accent}; background: {p.bubble}; }}
     QComboBox::drop-down {{ subcontrol-origin: border; subcontrol-position: top right; width: 25px;
         border: none; background: transparent; }}
     QComboBox::down-arrow {{ image: none; width: 0px; height: 0px; }}
     QPushButton:pressed, QToolButton:pressed {{ background: {p.selected}; }}
     QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {p.accent}; }}
     QPushButton:disabled, QToolButton:disabled, QComboBox:disabled {{ color: {p.muted}; background: {p.panel}; }}
-    #primary {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffc295, stop:1 #ff873e);
-        color: #2b1408; border-color: #ffbb8c; }}
-    #primary:hover {{ background: #ffb07a; }}
+    #primary {{ background: {p.text}; color: {p.background}; border-color: {p.text}; }}
+    #primary:hover, #primary:focus {{ background: {p.accent}; border-color: {p.accent}; }}
+    #primary:disabled {{ background: {p.panel}; color: {p.muted}; border-color: {p.border}; }}
     QCheckBox {{ spacing: 8px; min-height: 26px; font-weight: 600; }}
     QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px;
         border: 1px solid {p.muted}; background: {p.field}; }}
     QCheckBox::indicator:unchecked:hover {{ background: {p.bubble}; border-color: {p.accent}; }}
     QCheckBox::indicator:checked {{
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffc295, stop:1 #ff873e);
+        background: #acd9fd;
         border-color: {p.accent}; }}
-    QCheckBox::indicator:checked:hover {{ background: #ffb07a; }}
+    QCheckBox::indicator:checked:hover {{ background: #d4ecff; }}
     QCheckBox::indicator:focus {{ border: 2px solid {p.text}; width: 14px; height: 14px; }}
     QCheckBox:disabled {{ color: {p.muted}; }}
     QCheckBox::indicator:disabled {{ border-color: {p.border}; background: {p.panel}; }}
@@ -84,10 +87,15 @@ def stylesheet(p):
     #chromeButton, #messageActions, #compact {{ padding: 2px 8px; border-radius: 9px; }}
     #messageActions {{ font-size: 16px; padding: 0px 6px; }}
     #messageActions::menu-indicator {{ image: none; width: 0px; }}
+    QFrame#dropdownPopup {{ background: transparent; border: none; padding: 0; }}
     QComboBox QAbstractItemView, QMenu {{ background: {p.panel}; border: 1px solid {p.border};
         padding: 4px; selection-background-color: {p.selected}; }}
-    QComboBox QAbstractItemView {{ outline: none; }}
-    QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 3px 7px; border-radius: 6px; }}
+    QComboBox QAbstractItemView {{ outline: none; padding: 5px; border-radius: 11px;
+        selection-color: {p.text}; background-color: {p.rail}; }}
+    QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 5px 10px; border-radius: 7px; }}
+    QComboBox QAbstractItemView::item:hover {{ background: {p.bubble}; }}
+    QComboBox QAbstractItemView::item:selected {{ background: {p.selected}; color: {p.text}; }}
+    QMenu::separator {{ height: 1px; background: {p.border}; margin: 4px 8px; }}
     QMenu::item {{ padding: 6px 16px; border-radius: 6px; }}
     QMenu::item:selected {{ background: {p.selected}; }}
     QMenu::item:disabled {{ color: {p.muted}; }}
@@ -110,7 +118,7 @@ def stylesheet(p):
     QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; }}
     QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
     QProgressBar {{ background: {p.field}; border: none; border-radius: 4px; }}
-    QProgressBar::chunk {{ background: #ff873e; border-radius: 4px; }}
+    QProgressBar::chunk {{ background: {p.accent}; border-radius: 4px; }}
     """
 
 
@@ -165,7 +173,7 @@ class CheckBox(QCheckBox):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.translate(QRectF(box).center())
-        ink = QColor('#2b1408') if self.isEnabled() else option.palette.color(QPalette.ColorRole.WindowText)
+        ink = QColor('#122942') if self.isEnabled() else option.palette.color(QPalette.ColorRole.WindowText)
         painter.setPen(QPen(ink, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         tick = QPainterPath(QPointF(-4, 0))
         tick.lineTo(-1, 3)
@@ -177,22 +185,44 @@ class CheckBox(QCheckBox):
 class Dropdown(QComboBox):
     def __init__(self):
         super().__init__()
-        self.setView(QListView())
+        view = QListView()
+        view.setMouseTracking(True)
+        view.setVerticalScrollBar(HoverBar(view))
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setView(view)
+        self.setMaxVisibleItems(8)
+        popup = view.window()
+        popup.setObjectName('dropdownPopup')
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.currentTextChanged.connect(self.setToolTip)
+
+    def showPopup(self):
+        view = self.view()
+        view.setMinimumWidth(min(380, max(210, view.sizeHintForColumn(0) + 32, self.width())))
+        super().showPopup()
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         option = QStyleOptionComboBox()
         self.initStyleOption(option)
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        field = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                            QStyle.SubControl.SC_ComboBoxEditField, self)
+        option.currentText = self.fontMetrics().elidedText(option.currentText, Qt.TextElideMode.ElideRight,
+                                                           max(0, field.width() - 4))
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
         arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
                                             QStyle.SubControl.SC_ComboBoxArrow, self)
         x, y = arrow.center().x(), arrow.center().y()
         chevron = QPainterPath(QPointF(x - 4, y - 1.5))
         chevron.lineTo(x, y + 2)
         chevron.lineTo(x + 4, y - 1.5)
-        painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         ink = option.palette.color(QPalette.ColorRole.ButtonText)
         painter.setPen(QPen(ink, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        if self.view().isVisible():
+            painter.translate(2 * x, 2 * y)
+            painter.rotate(180)
         painter.drawPath(chevron)
         painter.end()
 

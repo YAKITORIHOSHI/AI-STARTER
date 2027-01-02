@@ -72,7 +72,7 @@ def load_chat(directory, chat_id):
                     and text_pairs(message.get("sources", []))):
                 raise ValueError
             if any(not isinstance(message.get(key, ""), str)
-                   for key in ("model", "approach", "skill", "agent", "status", "error", "topic", "query")):
+                   for key in ("model", "approach", "skill", "agent", "status", "error", "topic", "query", "speed")):
                 raise ValueError
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError("This chat file is unreadable.") from error
@@ -136,3 +136,14 @@ def delete_chat(directory, chat):
     with download_lock(directory / ".lock", "History is being saved in another window. Try again."):
         check_current(directory, chat, path)
         path.unlink()
+
+
+def move_chat(directory, destination, chat):
+    path = chat_path(directory, chat["id"])
+    target = destination / path.name
+    destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with download_lock(directory / ".lock", "Chat history is busy."), download_lock(destination / ".lock", "Destination is busy."):
+        check_current(directory, chat, path)
+        if target.exists():
+            raise RuntimeError("This chat already exists at the destination.")
+        path.rename(target)

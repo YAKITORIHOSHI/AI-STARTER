@@ -38,7 +38,7 @@ def app_bundle(stage, archive, browsers, search, version):
     run(sys.executable, "-m", "PyInstaller", *options, str(ROOT / "qt_starter.py"))
     bundle = dist / "AI-Starter"
     archive_contents = CArchiveReader(str(bundle / EXE_NAME)).open_embedded_archive("PYZ.pyz").toc
-    if missing := {"qwen_chat", "chat_history", "chat_view", "workspace_instructions"} - archive_contents.keys():
+    if missing := {"qwen_chat", "chat_history", "chat_view", "workspace_instructions", "workspace_tools"} - archive_contents.keys():
         raise RuntimeError(f"The application bundle is missing: {', '.join(sorted(missing))}.")
     internal = bundle / "_internal"
     (internal / "APP_VERSION").write_text(version + "\n", encoding="utf-8")

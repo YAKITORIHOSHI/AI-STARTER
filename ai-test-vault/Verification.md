@@ -1,5 +1,12 @@
 # Verification
 
+## AI Starter 0.6.0
+
+- Linux source passed all 92 tests offscreen and under X11 with Xvfb. The smoke-blue chat and model library were inspected at 1024×710 and the composer with Stop visible at 880×600. Two consecutive launches with temporary settings verified that a second process requested activation, exited and left the first process to quit cleanly with a running worker.
+- The Ubuntu report for an earlier installed run contained the Qt fatal error “QThread: Destroyed while thread is still running”. The quit path cancels and joins workers. Old Ubuntu reports are left in place.
+- Source with Qwen2.5 Coder 7B Q4_K_M and llama-server b12977 on CPU edited a temporary Python file, ran it with exit code 0 and found the changed line by searching for `print`. Review each proposal. In an earlier run the model proposed malformed Python. Project search uses the existing 256-directory scan, takes up to 30 matches and skips files over 2 MB. Reads and edits use UTF-8. Commands have a 60-second timeout and limited output. The command process has the user's permissions.
+- With the same 7B model on CUDA (29/29 layers), a request for a titled fantasy story of at least 1,000 words produced a completed draft of approximately 1,804 words at 60.4 tokens/s. The original sampling settings repeated paragraphs. The fiction settings reached a natural stop. This is a single-model observation.
+
 ## AI Starter 0.5.5
 
 - This release includes the 0.5.4 changes. The 0.5.4 workflow was canceled before publication to include the checkbox redesign.

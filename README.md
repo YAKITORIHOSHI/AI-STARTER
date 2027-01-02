@@ -2,7 +2,7 @@
 
 AI Starter is a PySide6 desktop chat app for local GGUF models. It saves conversations locally and supports Markdown replies, queued messages, file attachments, automatic web research, and workspace skills and agents.
 
-![AI Starter's dark glass chat view with Pinned, Projects, and Recents, plus web sources below a Markdown reply](assets/chat-preview.png)
+![AI Starter's smoke-blue workspace showing a code answer and generation speed](assets/chat-preview.png)
 
 ## Install
 
@@ -17,17 +17,19 @@ Both packages include the app, a local inference engine, and the browsing tools.
 
 1. Open **Model library**, choose a model, and select **Download and load**. **Qwen2.5 Coder 7B Q4_K_M** uses about 4.4 GiB of disk space and fits on GPUs with 8 GB of VRAM in typical use. Use **+ Add GGUF** for a model you already have.
 2. Type a message and press Enter. Use Shift+Enter for a new line. Activity appears on the assistant side of the conversation. **Send** queues messages while the model replies, and **Stop** ends the active reply.
-3. AI Starter asks the model to reply in Markdown. Select text in your prompt or the assistant’s reply and press Ctrl+C. Use the three-dot reply menu for **Copy reply** or the **Copy code** link on a code block. Ctrl+A selects the text in the focused draft or message. Hover the scroll edge to reveal its scroll bar.
+3. AI Starter asks the model to reply in Markdown. Select text in your prompt or the assistant’s reply and press Ctrl+C. When the reply finishes, use the three-dot reply menu for **Copy reply** or the **Copy code** link on a code block. Ctrl+A selects the text in the focused draft or message. Hover the scroll edge to reveal its scroll bar.
+
+Model replies show generation speed in tokens per second when the runtime provides timing or token usage. For stories, try a request such as “Write a story titled ‘The Last Orchard’ with at least 1,000 words.” AI Starter checks the draft length and can continue it twice within the model context. The word count is an estimate. Model quality varies.
 
 Use **Thinking** to control whether the model is asked for a visible approach. Set preferences for response style, language, or format through **Instructions…** in the model library. The title bar shows a sun in light mode and a moon in dark mode. Select the icon to switch themes and save your choice.
 
 ## Find and reopen chats
 
-Chats are saved on send and when replies finish, stop, or fail. Open a workspace under **Projects** and select a chat to reopen it. Right-click a workspace to move it to **Pinned** or back to **Projects**. Chats without a workspace appear under **Recents**. Use **Rename** or **Delete** on the selected chat. The full transcript stays visible when the app compacts older turns for the model.
+Chats are saved on send and when replies finish, stop, or fail. Open a workspace under **Projects** and select a chat to reopen it. Right-click a workspace to move it to **Pinned** or back to **Projects**. Chats without a workspace appear under **Recents**. Right-click a chat for **Rename**, **Move to workspace** or **Delete**. Choose **Recents** in the move menu to return a project chat to General. Moving a chat preserves its transcript and uses the destination folder for future requests. The full transcript stays visible when the app compacts older turns for the model.
 
 Open the three-dot menu on a prompt or its reply and choose **Restore prompt** to start a branch from just before that turn. Edit the restored text in the composer and send it to continue. The original chat remains available. If the current reply reaches the context limit, select **Continue** to pick up where it stopped.
 
-Each workspace folder has its own plain JSON history under `~/.local/share/AI Starter/.workspace-cache/` on Linux. General chats live in `~/.local/share/AI Starter/history/`. On Linux, `$XDG_DATA_HOME` overrides `~/.local/share`. On Windows, both history locations are under `%LOCALAPPDATA%\AI Starter\`. Source and installed copies share the same history.
+Each workspace folder has its own plain JSON history under `~/.local/share/AI Starter/.workspace-cache/` on Linux. General chats live in `~/.local/share/AI Starter/history/`. On Linux, `$XDG_DATA_HOME` overrides `~/.local/share`. On Windows, both history locations are under `%LOCALAPPDATA%\AI Starter\`. Source and installed copies share the same history. Launching AI Starter again activates the open window.
 
 Open **Settings** to check for updates. Installed copies also check GitHub in the background. Select **Install and restart** in Settings when an update is ready.
 
@@ -45,13 +47,17 @@ AI Starter restores the last successfully loaded model when you reopen the app. 
 
 Select **+ Workspace…** to add a directory and start a chat there. Workspace groups and pins are saved across launches. Opening a chat switches the model’s file, skill, and agent context to the directory for that group. Name a relative path such as `src/main.py` to prioritize that file.
 
+In a workspace, try “Search this project for SAMPLE_MS and show the line numbers” or “Change SAMPLE_MS in src/sensor.cpp from 5000 to 2500 and run the tests.” The local model can request up to six actions per turn. Reads and searches run automatically. You review a diff before each file change and the exact argument list before each command. Cancel declines the proposal and stops further actions for that turn. Earlier changes remain saved.
+
+**Review commands carefully.** They start in the workspace with your account permissions and can access the network or files outside the folder. There is no command sandbox. The app requests a stop after 60 seconds or excessive output. Stopping a command cannot undo its effects. File and command output may appear in the saved chat.
+
 Select **+ Attach** to include up to eight images or documents in a message. Select an attachment chip to remove it before sending. AI Starter reads text files, source code, CSV, DOCX, and PDFs with selectable text. The first image downloads the optional Qwen3-VL reader weights, which use about 2.3 GB of disk space. Attachment processing runs on your computer.
 
 Queued messages run in order and keep their attachments, workspace, and skill and agent choices.
 
 ### Use workspace skills and agents
 
-Select a workspace to populate **Skill** and **Agent**. **Auto-select skill** can choose a relevant skill from that workspace. Choose an agent to apply its instructions to the local model's reply.
+Select a workspace to populate **Skill** and **Agent**. **Auto skill** can choose a relevant skill from that workspace. Choose an agent to apply its instructions to the local model's reply.
 
 In **Settings**, **Add skill…** and **Add agent…** accept Markdown (`.md`) files and copy them into the selected workspace. Skills are stored in `.agents/skills/<name>/SKILL.md` and agents in `.agents/agents/<name>.md`. AI Starter also finds existing definitions in `.claude`, `.codex`, `.github`, or the workspace's `skills` and `agents` folders.
 

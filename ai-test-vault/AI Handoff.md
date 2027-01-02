@@ -1,6 +1,6 @@
 # AI Handoff
 
-AI Starter is a PySide6 desktop app for running local GGUF models. Version `0.5.5` improves web lookups and replies. Use GPU and Thinking share a themed checkbox. The title bar shows the sun in light mode and the moon in dark mode. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
+AI Starter is a PySide6 desktop app for running local GGUF models. Version `0.6.0` adds reviewed workspace actions, smoke-blue menus and themes, generation speed, story length checks and a single desktop instance per data directory. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
 
 ```bash
 ./run_qwen_chat.sh
@@ -19,6 +19,7 @@ The Qt tests default to offscreen rendering. On Linux, run `QT_QPA_PLATFORM=xcb 
 | Transcript, copy controls, attachments, or composer | `chat_view.py`, `starter_ui.py` |
 | App icon and screenshot assets | `assets/ai-starter.png`, `assets/ai-starter.ico`, `README.md` |
 | Saved messages and compacted model context | `chat_history.py` and the history methods in `qwen_chat.py` |
+| Workspace file actions and command execution | `workspace_tools.py`, `LocalModel.workspace_actions`, `Task.approve` |
 | Whether a message should use the web | `chat_routing.py` |
 | Search results, public URLs, and page extraction | `web_browser.py` |
 | Finding and importing workspace skills and agents | `workspace_instructions.py` |

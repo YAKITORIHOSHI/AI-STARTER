@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from starter_ui import DARK, CheckBox, Dropdown, HoverBar, button, label
 
-AUTO_SKILL = 'Auto-select skill'
+AUTO_SKILL = 'Auto skill'
 NO_SKILL = 'No skill'
 NO_AGENT = 'No agent'
 
@@ -138,6 +138,8 @@ class Reply(QWidget):
         self.sources = MessageText()
         self.sources.anchorClicked.connect(self.open_link)
         layout.addWidget(self.sources)
+        self.speed = label('', 'secondary')
+        layout.addWidget(self.speed)
         self.continue_button = button('Continue', continue_reply, 'compact')
         layout.addWidget(self.continue_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.setMinimumWidth(0)
@@ -176,6 +178,10 @@ class Reply(QWidget):
         html = MARKDOWN.render(content, state).replace('<table>', '<table width="100%" cellspacing="0" cellpadding="6">')
         self.codes = state.get('codes', [])
         status = reply.get('status')
+        finished = not busy and status not in ('pending', 'queued')
+        self.actions.setVisible(finished)
+        self.speed.setText(reply.get('speed', ''))
+        self.speed.setVisible(finished and bool(self.speed.text()))
         if status == 'error':
             html += f'<p style="color:{palette.error}">{escape(reply.get("error", "The reply failed."))}</p>'
         elif status in ('stopped', 'length'):
@@ -184,7 +190,7 @@ class Reply(QWidget):
             html = '<p>This reply did not finish.</p>'
         self.text.setHtml(css + html)
         self.text.fit_height()
-        self.copy_action.setEnabled(bool(content))
+        self.copy_action.setEnabled(finished and bool(content))
         if self.restore_action is not None:
             self.restore_action.setEnabled(not busy)
         self.continue_button.setVisible(latest and status == 'length' and not busy)
@@ -393,7 +399,7 @@ class ChatView(QWidget):
         reply = Reply(data, index, self.restore_prompt, self.continue_reply)
         self.replies.append(reply)
         self.append(reply)
-        reply.render(self.palette, self.thinking.isChecked())
+        reply.render(self.palette, self.thinking.isChecked(), busy=not self.activity.isHidden())
         return reply
 
     def refresh_replies(self, *_):

@@ -138,15 +138,14 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
             --notes-file - installers/*.exe installers/*.deb <<'NOTES'
-          AI Starter 0.5.5 improves web searches, follow-up answers and reply consistency.
+          AI Starter 0.6.0 adds local coding tools and a smoke-blue desktop theme.
 
-          - Explicit searches preserve your keywords and recognize more ways to ask for a lookup. Offline requests take priority.
-          - If the first search provider finds no readable match, the app tries a second provider. Release questions prioritize dated records.
-          - Hardware searches recognize names such as ESP32S3 and ESP32-S3 and alternative pin-count spellings. Family documentation is labeled when the exact board is unverified.
-          - Ask “Source?” for the original links. Ask “Tell me more” in a reopened chat to read the pages again.
-          - Replies use a fixed sampling seed and respect requests for raw output without Markdown fences.
-          - Use GPU and Thinking now have larger rounded checkboxes, a high-contrast checkmark and a keyboard focus outline.
-          - The title bar shows the sun in light mode and the moon in dark mode.
+          - Choose a workspace to search source files, inspect code, create files, apply edits and run commands. Review each change or command first. Approved programs run with your account permissions and can access files outside the workspace.
+          - Right-click a chat to rename, delete or move it. Moving a chat keeps its history and changes the folder used for future requests.
+          - A second launch activates the existing window. Shutdown waits for background tasks to finish.
+          - Reply menus appear after streaming. Model replies show generation speed in tokens per second.
+          - Both themes use smoke blue. Skill and Agent menus have wider lists and clearer selection.
+          - Improved instructions distinguish advice from action. Stories with an explicit word minimum can continue automatically.
 
           Download the Windows x64 setup executable or the Linux amd64 Debian package below.
           NOTES

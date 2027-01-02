@@ -40,6 +40,7 @@ class ChatRoutingTest(unittest.TestCase):
             ("Without searching, tell me today's weather", None),
             ("No web. Search for Arduino", None),
             ("Search my workspace for the latest file", None),
+            ("Search for settings in src/runner.py", None), ("Search workspace for Widget", None),
             ("Search in ./internal-files for today's report", None),
             ("Search the web for token=private", None),
             ("Search the attached files for C++", None),

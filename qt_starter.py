@@ -1,6 +1,7 @@
 """PySide6 application and task lifecycle for AI Starter."""
 
 from collections import Counter, deque
+from hashlib import sha256
 from pathlib import Path
 import http.client
 import os
@@ -11,18 +12,19 @@ from tempfile import mkdtemp
 from threading import Event
 import time
 
-from PySide6.QtCore import QSignalBlocker, QSize, QThread, QTimer, Qt, Signal, Slot
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtCore import QLockFile, QSignalBlocker, QSize, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
-    QPlainTextEdit, QProgressBar, QSizeGrip, QSizePolicy, QStackedWidget, QStyle, QTreeWidget, QTreeWidgetItem,
+    QPlainTextEdit, QProgressBar, QSizeGrip, QSizePolicy, QStackedWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 import qwen_chat as core
 from app_updates import download_update, find_update, install_update
 from attachments import MAX_ATTACHMENTS
-from chat_history import delete_chat, fork_before_prompt, history_for_workspace, list_chats, load_chat, new_chat, save_chat
+from chat_history import delete_chat, fork_before_prompt, history_for_workspace, list_chats, load_chat, move_chat, new_chat, save_chat
 from chat_routing import Research, skill_descriptions
 from chat_view import AUTO_SKILL, NO_SKILL, ChatView
 from model_library import (
@@ -54,6 +56,15 @@ class Task(QThread):
 
     def put(self, event):
         self.update.emit(*event)
+
+    def approve(self, action, preview):
+        ready = Event()
+        decision = []
+        self.put(('approval', (action, preview, decision, ready)))
+        while not ready.wait(0.1):
+            if self.cancel.is_set():
+                return False
+        return bool(decision and decision[0])
 
     def run(self):
         try:
@@ -241,16 +252,10 @@ class ChatWindow(QMainWindow):
         self.recents_section.setToolTip(0, 'Chats without a workspace')
         self.history_rows[None] = self.recents_section
         self.history.itemSelectionChanged.connect(self.open_history)
-        QShortcut(QKeySequence('F2'), self.history, activated=self.rename_chat, context=Qt.ShortcutContext.WidgetShortcut)
-        QShortcut(QKeySequence('Delete'), self.history, activated=self.delete_history, context=Qt.ShortcutContext.WidgetShortcut)
+        for key, action in (('F2', 'rename'), ('Delete', 'delete')):
+            QShortcut(QKeySequence(key), self.history, activated=lambda name=action: self.change_chat(name),
+                      context=Qt.ShortcutContext.WidgetShortcut)
         items.addWidget(self.history, 1)
-        edits = QHBoxLayout()
-        self.rename = button('Rename', self.rename_chat, 'compact')
-        self.delete = button('Delete', self.delete_history, 'compact')
-        edits.addWidget(self.rename)
-        edits.addStretch()
-        edits.addWidget(self.delete)
-        items.addLayout(edits)
         self.history_error = label('', 'error')
         self.history_error.setWordWrap(True)
         self.history_error.hide()
@@ -364,8 +369,6 @@ class ChatWindow(QMainWindow):
         idle = self.idle()
         for control in (self.new_button, self.add_workspace_button, self.history, self.models_button, self.gpu, self.model_list):
             control.setEnabled(idle)
-        self.rename.setEnabled(idle and self.chat['updated'] is not None)
-        self.delete.setEnabled(idle and self.chat['updated'] is not None)
         self.view.attach.setEnabled(self.model is not None and self.operation is None and not (self.closing or self.installing))
         self.view.send_button.setEnabled(self.view.attach.isEnabled())
         for _, _, action in self.view.prompts:
@@ -585,7 +588,7 @@ class ChatWindow(QMainWindow):
         self.refresh_models()
         self.refresh_controls()
 
-    def choose_workspace(self):
+    def add_workspace(self):
         value = QFileDialog.getExistingDirectory(self, 'Add a workspace', str(self.work_directory or Path.home()))
         if not value:
             return
@@ -600,6 +603,12 @@ class ChatWindow(QMainWindow):
                 self.workspaces = workspace_directories(saved)
         except (OSError, RuntimeError, ValueError) as error:
             show_dialog(self, 'Could not add workspace', str(error))
+            return
+        return directory
+
+    def choose_workspace(self):
+        directory = self.add_workspace()
+        if directory is None:
             return
         if self.work_directory != directory:
             self.show_conversation(new_chat(), directory, keep_draft=True)
@@ -617,12 +626,26 @@ class ChatWindow(QMainWindow):
     def workspace_menu(self, point):
         item = self.history.itemAt(point)
         selection = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
-        if not selection or selection[0] is None or selection[1] is not None:
+        if not self.idle() or not selection or selection == (None, None):
             return
-        workspace = selection[0]
-        pin = workspace not in self.pinned_workspaces
+        workspace, chat_id = selection
         menu = QMenu(self.history)
-        menu.addAction('Pin workspace' if pin else 'Unpin workspace', lambda: self.set_workspace_pinned(workspace, pin))
+        if chat_id is None:
+            pin = workspace not in self.pinned_workspaces
+            menu.addAction('Pin workspace' if pin else 'Unpin workspace', lambda: self.set_workspace_pinned(workspace, pin))
+        else:
+            menu.addAction('Rename', lambda: self.change_chat('rename', selection))
+            move = menu.addMenu('Move to workspace')
+            for path in self.workspaces:
+                if path != workspace:
+                    move.addAction(self.history_rows[path].text(0).replace('&', '&&'),
+                                   lambda checked=False, dest=path: self.change_chat('move', selection, dest))
+            if workspace is not None:
+                move.addAction('Recents', lambda: self.change_chat('move', selection, None))
+            move.addSeparator()
+            move.addAction('Add workspace…', lambda: self.move_to_new_workspace(selection))
+            menu.addSeparator()
+            menu.addAction('Delete', lambda: self.change_chat('delete', selection))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.history.viewport().mapToGlobal(point))
 
@@ -641,7 +664,7 @@ class ChatWindow(QMainWindow):
         self.pinned_workspaces = set(workspace_directories(saved))
         self.refresh_history()
 
-    def refresh_history(self):
+    def refresh_history(self, changed=()):
         tree = self.history
         active = None
         names = Counter(path.name for path in self.workspaces)
@@ -657,7 +680,6 @@ class ChatWindow(QMainWindow):
                     if fresh:
                         row = QTreeWidgetItem(section)
                         row.setData(0, Qt.ItemDataRole.UserRole, (workspace, None))
-                        row.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon))
                         self.history_rows[workspace] = row
                         row.setExpanded(pinned or current)
                     elif row.parent() is not section:
@@ -672,7 +694,7 @@ class ChatWindow(QMainWindow):
                 font = row.font(0)
                 font.setBold(current or workspace is None)
                 row.setFont(0, font)
-                if not (current or fresh):
+                if not (current or fresh or workspace in changed):
                     continue
                 expanded = workspace is None or row.isExpanded()
                 try:
@@ -788,31 +810,51 @@ class ChatWindow(QMainWindow):
                 return
         self.show_conversation(new_chat(), self.work_directory)
 
-    def rename_chat(self):
-        if not self.idle() or self.chat['updated'] is None:
-            return
-        title = ask_text(self, 'Rename chat', 'Chat title', self.chat['title'], 'Rename')
-        if title:
-            original = self.chat['title']
-            self.chat['title'] = title[:96]
-            if not self.persist():
-                self.chat['title'] = original
-            self.view.title.setText(self.chat['title'])
-            self.view.title.setToolTip(self.chat['title'])
+    def move_to_new_workspace(self, selection):
+        directory = self.add_workspace()
+        if directory is not None and directory != selection[0]:
+            self.change_chat('move', selection, directory)
 
-    def delete_history(self):
-        if not self.idle() or self.chat['updated'] is None:
+    def change_chat(self, action, selection=None, destination=None):
+        if not self.idle():
             return
-        if not show_dialog(self, 'Delete chat', f'Delete “{self.chat["title"]}” from local history?',
-                           action='Delete chat', cancel=True, destructive=True):
+        if selection is None:
+            item = self.history.currentItem()
+            selection = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if not selection or not selection[1]:
             return
+        workspace, chat_id = selection
+        active = workspace == self.work_directory and chat_id == self.chat['id']
+        if active and self.unsaved and not self.persist():
+            return
+        directory = history_for_workspace(core.HISTORY_DIR, workspace)
         try:
-            delete_chat(self.history_dir, self.chat)
-        except (OSError, RuntimeError, ValueError) as error:
-            show_dialog(self, 'Could not delete chat', str(error))
-        else:
-            self.unsaved = False
-            self.show_conversation(new_chat(), self.work_directory)
+            chat = self.chat if active else load_chat(directory, chat_id)
+            if action == 'rename':
+                title = ask_text(self, 'Rename chat', 'Chat title', chat['title'], 'Rename')
+                if not title:
+                    return
+                renamed = {**chat, 'title': title[:96]}
+                save_chat(directory, renamed)
+                if active:
+                    self.chat = renamed
+                    self.view.title.setText(renamed['title'])
+                    self.view.title.setToolTip(renamed['title'])
+            elif action == 'delete':
+                if not show_dialog(self, 'Delete chat', f'Delete “{chat["title"]}” from local history?',
+                                   action='Delete chat', cancel=True, destructive=True):
+                    return
+                delete_chat(directory, chat)
+                if active:
+                    self.show_conversation(new_chat(), workspace, keep_draft=True)
+                    return
+            else:
+                move_chat(directory, history_for_workspace(core.HISTORY_DIR, destination), chat)
+                if active:
+                    self.show_conversation(chat, destination, keep_draft=True)
+        except (OSError, RuntimeError, ValueError, RecursionError) as error:
+            show_dialog(self, f'Could not {action} chat', str(error))
+        self.refresh_history((workspace, destination))
 
     def restore_prompt(self, index):
         if not self.idle() or not 0 <= index < len(self.chat['messages']):
@@ -910,7 +952,7 @@ class ChatWindow(QMainWindow):
             model.generate(turns, summary, request.question, thinking, task, task.cancel, request.skill_path,
                            skill_options=request.skill_options, agent_path=request.agent_path, research=research,
                            last_turn_used_web=used_web, custom_instructions=self.instructions,
-                           attachments=request.files, work_directory=request.work_directory)
+                           attachments=request.files, work_directory=request.work_directory, approve=task.approve)
 
         self.research = Research()
         self.last_turn_used_web = False
@@ -952,6 +994,29 @@ class ChatWindow(QMainWindow):
             reply.setdefault('notices', []).append(f'Compacted {count} earlier turns into a conversation summary.')
         elif event == 'notice':
             reply.setdefault('notices', []).append(value)
+        elif event == 'approval':
+            action, preview, decision, ready = value
+            try:
+                if not self.closing and not self.reply_task.cancel.is_set():
+                    dialog = CardDialog(self, action)
+                    dialog.message(f'Workspace · {self.work_directory}')
+                    if action == 'Run command':
+                        dialog.message('This command runs with your account permissions. It can access files outside '
+                                       'this folder and use the network. Review every argument.')
+                    code = QPlainTextEdit()
+                    code.setReadOnly(True)
+                    code.setPlainText(preview)
+                    code.setObjectName('settingsEditor')
+                    code.setMinimumSize(510, 230)
+                    dialog.body.addWidget(code)
+                    dialog.actions(action, cancel=True)
+                    decision.append(dialog.exec() == QDialog.DialogCode.Accepted)
+                    dialog.deleteLater()
+            finally:
+                ready.set()
+            return
+        elif event == 'speed':
+            reply['speed'] = f'{value:.1f} tokens/s'
         elif event == 'finish_reason':
             self.finish_reason = value
         elif event in ('done', 'error', 'cancelled'):
@@ -1124,9 +1189,6 @@ class ChatWindow(QMainWindow):
                 else:
                     self.installing = False
                     self.applied_update = True
-                    if os.name != 'nt':
-                        subprocess.Popen([sys.executable], env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'},
-                                         start_new_session=True)
                     self.close()
         self.refresh_updates()
 
@@ -1138,23 +1200,39 @@ class ChatWindow(QMainWindow):
             if not show_dialog(self, 'Chat could not be saved', 'Close with unsaved changes?', action='Close', cancel=True):
                 event.ignore()
                 return
+        self.cancel_tasks()
         if self.tasks:
-            self.closing = True
-            for task in self.tasks:
-                task.cancel.set()
-            if self.model is not None:
-                self.model.interrupt()
-            if self.loading_model is not None:
-                self.loading_model.interrupt()
             self.refresh_controls()
             event.ignore()
             return
+        self.release_resources()
+        event.accept()
+
+    def cancel_tasks(self):
+        self.closing = True
+        for task in self.tasks:
+            task.cancel.set()
+        for model in (self.model, self.loading_model):
+            if model is not None:
+                model.interrupt()
+
+    def shutdown(self):
+        # A desktop session quit can bypass closeEvent and destroy live QThread children.
+        self.cancel_tasks()
+        for task in self.tasks:
+            task.wait()
+        self.release_resources()
+
+    def release_resources(self):
+        if self.loading_model is not None:
+            self.loading_model.close()
+            self.loading_model = None
         if self.model is not None:
             self.model.close()
             self.model = None
         if self.update_stage is not None and not (os.name == 'nt' and self.applied_update):
             shutil.rmtree(self.update_stage, ignore_errors=True)
-        event.accept()
+            self.update_stage = None
 
 
 def main():
@@ -1169,9 +1247,41 @@ def main():
     app.setApplicationDisplayName('AI Starter')
     app.setDesktopFileName('ai-starter')
     app.setStyle('Fusion')
+    core.DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = QLockFile(str(core.DATA_DIR / 'instance.lock'))
+    lock.setStaleLockTime(0)
+    name = 'ai-starter-' + sha256(os.fsencode(core.DATA_DIR.resolve())).hexdigest()[:24]
+    if not lock.tryLock(0):
+        if lock.error() != QLockFile.LockError.LockFailedError:
+            raise SystemExit('Cannot lock the AI Starter data directory.')
+        client = QLocalSocket()
+        client.connectToServer(name)
+        client.waitForConnected(500)
+        return 0
+    server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    QLocalServer.removeServer(name)
+    server.listen(name)
     window = ChatWindow(runtime)
+
+    def activate():
+        while server.hasPendingConnections():
+            server.nextPendingConnection().deleteLater()
+        if window.isMinimized():
+            window.showNormal()
+        window.raise_()
+        window.activateWindow()
+
+    server.newConnection.connect(activate)
+    app.aboutToQuit.connect(window.shutdown)
     window.show()
-    return app.exec()
+    result = app.exec()
+    server.close()
+    lock.unlock()
+    if window.applied_update and os.name != 'nt':
+        subprocess.Popen([sys.executable], env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'},
+                         start_new_session=True)
+    return result
 
 
 if __name__ == '__main__':

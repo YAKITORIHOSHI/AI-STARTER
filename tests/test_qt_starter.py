@@ -247,3 +247,105 @@ class DesktopTest(unittest.TestCase):
         stored = load_chat(self.window.history_dir, self.window.chat['id'])
         self.assertEqual(len(stored['messages']), 2)
         self.assertEqual(stored['messages'][1]['status'], 'stopped')
+
+    def test_right_click_targets_inactive_chat_and_preserves_draft(self):
+        window = self.window
+        project = self.directory / 'demo'
+        project.mkdir()
+        chat = self.save(None, 'Original', 'Question', 'Answer')
+        window.workspaces = [project]
+        window.refresh_history()
+        window.view.entry.setPlainText('draft')
+
+        def menu_for(row):
+            row.setExpanded(True)
+            self.app.processEvents()
+            window.workspace_menu(window.history.visualItemRect(row.child(0)).center())
+            return QApplication.activePopupWidget()
+
+        menu = menu_for(window.recents_section)
+        self.assertEqual([a.text() for a in menu.actions() if not a.isSeparator()],
+                         ['Rename', 'Move to workspace', 'Delete'])
+        with patch('qt_starter.ask_text', return_value='Renamed'):
+            menu.actions()[0].trigger()
+        menu.close()
+        menu = menu_for(window.recents_section)
+        menu.actions()[1].menu().actions()[0].trigger()
+        menu.close()
+        self.assertEqual(window.recents_section.childCount(), 0)
+        self.assertEqual(window.history_rows[project].child(0).text(0), 'Renamed')
+        self.assertEqual(window.view.entry.toPlainText(), 'draft')
+        self.assertIsNone(window.work_directory)
+        moved = load_chat(history_for_workspace(core.HISTORY_DIR, project), chat['id'])
+        self.assertEqual(moved['messages'], chat['messages'])
+        window.show_conversation(moved, project, keep_draft=True)
+        window.change_chat('move', (project, chat['id']), None)
+        self.assertIsNone(window.work_directory)
+        self.assertEqual(window.chat['id'], chat['id'])
+        self.assertEqual(window.history_rows[project].childCount(), 0)
+        menu = menu_for(window.recents_section)
+        with patch('qt_starter.show_dialog', return_value=True):
+            menu.actions()[-1].trigger()
+        menu.close()
+        self.assertEqual(window.recents_section.childCount(), 0)
+        self.assertEqual(window.view.entry.toPlainText(), 'draft')
+
+    def test_reply_actions_speed_and_approval_follow_worker_lifecycle(self):
+        resume = Event()
+
+        def reply(*args, **kwargs):
+            task = args[4]
+            task.put(('text', 'Streaming'))
+            resume.wait(3)
+            if not kwargs['approve']('Run command', '["pwd"]'):
+                task.put(('text', ' declined'))
+            task.put(('speed', 15.256))
+            task.put(('done', None))
+
+        window = self.window
+        window.model = Mock(generate=Mock(side_effect=reply))
+        window.view.entry.setPlainText('Run pwd')
+        window.send()
+        widget = window.active_widget
+        self.assertTrue(widget.actions.isHidden())
+        self.wait(lambda: window.active_reply['content'] == 'Streaming')
+        window.toggle_appearance()
+        self.assertTrue(widget.actions.isHidden())
+        self.assertTrue(widget.speed.isHidden())
+        with patch('qt_starter.CardDialog.exec', return_value=0):
+            resume.set()
+            self.wait(lambda: not window.tasks)
+        self.assertFalse(widget.actions.isHidden())
+        self.assertEqual(widget.data['content'], 'Streaming declined')
+        stored = load_chat(window.history_dir, window.chat['id'])
+        window.show_conversation(stored, None)
+        self.assertEqual(window.view.replies[0].speed.text(), '15.3 tokens/s')
+
+    def test_session_quit_joins_running_worker(self):
+        started = Event()
+
+        def work(task):
+            started.set()
+            task.cancel.wait(3)
+
+        worker = self.window.task(work, lambda *_: None)
+        worker.start()
+        self.wait(started.is_set)
+        self.window.shutdown()
+        self.assertTrue(worker.cancel.is_set())
+        self.assertFalse(worker.isRunning())
+        self.app.processEvents()
+
+    def test_second_launch_requests_activation_without_creating_a_window(self):
+        from PySide6.QtCore import QLockFile
+        from qt_starter import main
+
+        lock = QLockFile(str(self.directory / 'instance.lock'))
+        self.assertTrue(lock.tryLock(0))
+        self.addCleanup(lock.unlock)
+        with (patch.object(core, 'DATA_DIR', self.directory), patch('qt_starter.QApplication'),
+              patch('qt_starter.shutil.which', return_value='llama-server'), patch('qt_starter.QLocalSocket') as client,
+              patch('qt_starter.ChatWindow') as window):
+            self.assertEqual(main(), 0)
+            window.assert_not_called()
+            client.return_value.connectToServer.assert_called_once()

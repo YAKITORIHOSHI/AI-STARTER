@@ -59,6 +59,8 @@ LOCAL_REQUEST = re.compile(
     r"\b(?:my|this|our|the|your|local|attached|uploaded|current) (?:local )?"
     r"(?:workspace|repo(?:sitory)?|project|codebase|code|files?|folders?|directory|attachments?|documents?|chat|history)\b"
     r"|(?:^|\s)(?:[a-z]:|~|\.{0,2})[/\\]\S+"
+    r"|\b(?:workspace|codebase|repo(?:sitory)?|project files|source files)\b"
+    r"|\b(?:in|inside|within|search|read|edit|run)\s+(?:[\w.-]+[/\\])*[\w.-]+\.(?:py|js|ts|rs|c|cpp|ino|md|json|txt|sh)\b"
     r"|\b(?:password|api[_ -]?key|token|secret)\s*[:=]",
     re.IGNORECASE,
 )
