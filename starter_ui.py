@@ -6,9 +6,10 @@ from time import monotonic
 
 from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QProgressBar, QPushButton, QScrollBar,
-    QStyle, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget,
+    QMenu, QStyle, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget,
 )
 
 
@@ -40,7 +41,7 @@ LIGHT = Palette('#edf4fb', '#dae8f5', '#e4effa', '#f7fbff', '#90acc6', '#132d47'
 def stylesheet(p):
     return f"""
     QWidget {{ color: {p.text}; font-size: 14px; }}
-    #shell, #conversation {{ background: {p.background}; }}
+    #conversation {{ background: {p.background}; }}
     #titleBar, #composer, #modelCard, #dialogCard, #activity {{
         background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p.shine}, stop:0.36 {p.panel}, stop:1 {p.panel});
         border: 1px solid {p.border}; border-radius: 17px;
@@ -107,6 +108,9 @@ def stylesheet(p):
     QMenu::separator {{ height: 1px; background: {p.border}; margin: 4px 8px; }}
     QMenu::item {{ padding: 6px 16px; border-radius: 6px; }}
     QMenu::item:enabled:selected {{ background: {p.selected}; }}
+    QMenu#popupMenu {{ background: {p.rail}; padding: 5px; border-radius: 12px; }}
+    QMenu#popupMenu::item {{ padding: 8px 30px 8px 10px; border-radius: 7px; }}
+    QMenu#popupMenu::icon {{ padding-left: 6px; }}
     QPlainTextEdit, QTextEdit, QTextBrowser, QLineEdit {{ border: none; background: transparent;
         selection-background-color: {p.selected}; selection-color: {p.text}; }}
     QLineEdit, #settingsEditor {{ background: {p.field}; border: 1px solid {p.border}; border-radius: 9px; padding: 6px; }}
@@ -116,7 +120,8 @@ def stylesheet(p):
     QTreeWidget::item:enabled:selected {{ background: {p.selected}; color: {p.text}; }}
     QTreeWidget::item:disabled {{ color: {p.disabled}; }}
     QTreeWidget::item:disabled:selected {{ background: {p.disabled_border}; }}
-    #workspaceTree::branch:selected {{ background: {p.rail}; }}
+    #workspaceTree {{ selection-background-color: transparent; }}
+    #workspaceTree::item:selected {{ background: transparent; }}
     #modelList::item {{ border-radius: 0px; }}
     QHeaderView::section {{ background: {p.panel}; color: {p.muted}; border: none; padding: 8px; }}
     QScrollBar {{ background: transparent; border: none; }}
@@ -145,6 +150,34 @@ def button(text, callback, name=None):
         item.setObjectName(name)
     item.clicked.connect(callback)
     return item
+
+
+class PopupMenu(QMenu):
+    def __init__(self, parent, title=''):
+        super().__init__(title, parent)
+        self.setObjectName('popupMenu')
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+
+def history_icon(name, palette):
+    path = {
+        'pin': 'M5 2h6l-1 5 3 3H3l3-3Z M8 10v5',
+        'folder': 'M1 4q0-1 1-1h4l2 2h6q1 0 1 1v6q0 1-1 1H2q-1 0-1-1Z',
+        'rename': 'M2 14l1-4 8-8 3 3-8 8Z M9 4l3 3',
+        'delete': 'M2 4h12 M6 2h4 M4 4l1 10h6l1-10 M8 7v4',
+        'recent': 'M8 1.5a6.5 6.5 0 1 0 .01 0 M8 4v4l3 2',
+    }[name]
+    ink = palette.error if name == 'delete' else palette.accent
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+           f'<path d="{path}" fill="none" stroke="{ink}" stroke-width="1.4" '
+           'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    pixmap = QPixmap(48, 48)
+    pixmap.setDevicePixelRatio(3)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    QSvgRenderer(svg.encode()).render(painter, QRectF(0, 0, 16, 16))
+    painter.end()
+    return QIcon(pixmap)
 
 
 def appearance_icon(light, color):

@@ -6,11 +6,11 @@ from markdown_it import MarkdownIt
 from PySide6.QtCore import QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontMetrics, QPixmap, QTextOption
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
     QScrollArea, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
-from starter_ui import DARK, Dropdown, HoverBar, ProgressBar, button, label
+from starter_ui import DARK, Dropdown, HoverBar, PopupMenu, ProgressBar, button, label
 
 AUTO_SKILL = 'Auto skill'
 NO_SKILL = 'No skill'
@@ -108,7 +108,7 @@ def actions_button(parent, name):
     control.setText('⋯')
     control.setAccessibleName(name)
     control.setToolTip(name)
-    menu = QMenu(control)
+    menu = PopupMenu(control)
     control.setMenu(menu)
     control.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     return control, menu

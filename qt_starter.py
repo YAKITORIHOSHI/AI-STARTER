@@ -13,11 +13,11 @@ from threading import Event
 import time
 
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtCore import QLockFile, QSignalBlocker, QSize, QThread, QTimer, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QLockFile, QSignalBlocker, QSize, QThread, QTimer, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
-    QPlainTextEdit, QSizeGrip, QSizePolicy, QStackedWidget, QTreeWidget, QTreeWidgetItem,
+    QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
+    QPlainTextEdit, QSizePolicy, QStackedWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -31,8 +31,10 @@ from model_library import (
     MODEL_SIZES, download_model, library_owns, read_last_model, read_models, read_settings,
     remember_loaded_model, remember_model, remember_setting, uninstall_model,
 )
+from runtime_env import runtime_environment
 from starter_ui import (
-    DARK, LIGHT, CardDialog, CheckBox, HoverBar, ProgressBar, ResizeEdge, TitleBar, appearance_icon, ask_text, button, label, show_dialog, stylesheet,
+    DARK, LIGHT, CardDialog, CheckBox, HoverBar, PopupMenu, ProgressBar, ResizeEdge, TitleBar,
+    appearance_icon, ask_text, button, history_icon, label, show_dialog, stylesheet,
 )
 from web_browser import WebPage
 from workspace_instructions import import_definition, workspace_catalog, workspace_directories
@@ -42,6 +44,17 @@ GLOBAL_SUFFIX = ' · Global'
 
 
 class WorkspaceTree(QTreeWidget):
+    def drawRow(self, painter, option, index):
+        # Qt also paints item selection in the indentation reserved for tree arrows.
+        if self.selectionModel().isSelected(index):
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.selection_fill if self.isEnabled() else self.disabled_fill)
+            painter.drawRoundedRect(self.visualRect(index), 8, 8)
+            painter.restore()
+        super().drawRow(painter, option, index)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.RightButton:
             event.accept()
@@ -123,6 +136,7 @@ class ChatWindow(QMainWindow):
         self.setWindowTitle('AI Starter')
         self.setWindowIcon(QIcon(str(self.logo)))
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setMinimumSize(880, 600)
         self.resize(1200, 790)
         self.build_window()
@@ -190,8 +204,6 @@ class ChatWindow(QMainWindow):
         self.pages.addWidget(self.build_library())
         content.addWidget(self.pages, 1)
         layout.addLayout(content, 1)
-        self.grip = QSizeGrip(shell)
-        self.grip.setFixedSize(14, 14)
         edge, cursor = Qt.Edge, Qt.CursorShape
         self.resize_edges = [ResizeEdge(shell, sides, shape) for sides, shape in (
             (edge.TopEdge, cursor.SizeVerCursor), (edge.BottomEdge, cursor.SizeVerCursor),
@@ -199,8 +211,18 @@ class ChatWindow(QMainWindow):
             (edge.TopEdge | edge.LeftEdge, cursor.SizeFDiagCursor),
             (edge.TopEdge | edge.RightEdge, cursor.SizeBDiagCursor),
             (edge.BottomEdge | edge.LeftEdge, cursor.SizeBDiagCursor),
+            (edge.BottomEdge | edge.RightEdge, cursor.SizeFDiagCursor),
         )]
         QShortcut(QKeySequence('Ctrl+N'), self, activated=self.new_conversation)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(self.palette.background))
+        radius = 0 if self.isMaximized() or self.isFullScreen() else 20
+        painter.drawRoundedRect(self.rect(), radius, radius)
+        painter.end()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -208,15 +230,18 @@ class ChatWindow(QMainWindow):
             return
         w, h = self.width(), self.height()
         for handle, bounds in zip(self.resize_edges, (
-            (8, 0, w - 16, 5), (8, h - 5, w - 22, 5), (0, 8, 5, h - 16), (w - 5, 8, 5, h - 22),
-            (0, 0, 8, 8), (w - 8, 0, 8, 8), (0, h - 8, 8, 8),
+            (12, 0, w - 24, 5), (12, h - 5, w - 24, 5), (0, 12, 5, h - 24), (w - 5, 12, 5, h - 24),
+            (0, 0, 12, 12), (w - 12, 0, 12, 12), (0, h - 12, 12, 12), (w - 12, h - 12, 12, 12),
         )):
             handle.setGeometry(*bounds)
-            handle.setVisible(not self.isMaximized())
             handle.raise_()
-        self.grip.move(w - self.grip.width(), h - self.grip.height())
-        self.grip.setVisible(not self.isMaximized())
-        self.grip.raise_()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            for handle in self.resize_edges:
+                handle.setVisible(not (self.isMaximized() or self.isFullScreen()))
+            self.update()
 
     def toggle_maximize(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
@@ -350,6 +375,8 @@ class ChatWindow(QMainWindow):
 
     def apply_appearance(self):
         self.palette = LIGHT if self.light else DARK
+        self.history.selection_fill = QColor(self.palette.selected)
+        self.history.disabled_fill = QColor(self.palette.disabled_border)
         self.setStyleSheet(stylesheet(self.palette))
         action = 'Switch to dark mode' if self.light else 'Switch to light mode'
         self.appearance.setIcon(appearance_icon(self.light, self.palette.text))
@@ -661,23 +688,32 @@ class ChatWindow(QMainWindow):
         if not self.idle() or not selection or selection == (None, None):
             return
         workspace, chat_id = selection
-        menu = QMenu(self.history)
+        menu = PopupMenu(self.history)
+        menu.setMinimumWidth(210)
         if chat_id is None:
             pin = workspace not in self.pinned_workspaces
-            menu.addAction('Pin workspace' if pin else 'Unpin workspace', lambda: self.set_workspace_pinned(workspace, pin))
+            menu.addAction(history_icon('pin', self.palette), 'Pin workspace' if pin else 'Unpin workspace',
+                           lambda: self.set_workspace_pinned(workspace, pin))
         else:
-            menu.addAction('Rename', lambda: self.change_chat('rename', selection))
-            move = menu.addMenu('Move to workspace')
-            for path in self.workspaces:
-                if path != workspace:
-                    move.addAction(self.history_rows[path].text(0).replace('&', '&&'),
-                                   lambda checked=False, dest=path: self.change_chat('move', selection, dest))
+            menu.addAction(history_icon('rename', self.palette), 'Rename', lambda: self.change_chat('rename', selection))
+            move = PopupMenu(menu, 'Move to workspace')
+            move.setMinimumWidth(190)
+            folder, pin = history_icon('folder', self.palette), history_icon('pin', self.palette)
+            move.setIcon(folder)
+            menu.addMenu(move)
+            for section, icon in ((self.pinned_section, pin), (self.projects_section, folder)):
+                for i in range(section.childCount()):
+                    row = section.child(i)
+                    path, _ = row.data(0, Qt.ItemDataRole.UserRole)
+                    if path != workspace:
+                        move.addAction(icon, row.text(0).replace('&', '&&'),
+                                       lambda checked=False, dest=path: self.change_chat('move', selection, dest))
+            move.menuAction().setEnabled(not move.isEmpty())
             if workspace is not None:
-                move.addAction('Recents', lambda: self.change_chat('move', selection, None))
-            move.addSeparator()
-            move.addAction('Add workspace…', lambda: self.move_to_new_workspace(selection))
+                menu.addAction(history_icon('recent', self.palette), 'Move to Recents',
+                               lambda: self.change_chat('move', selection, None))
             menu.addSeparator()
-            menu.addAction('Delete', lambda: self.change_chat('delete', selection))
+            menu.addAction(history_icon('delete', self.palette), 'Delete', lambda: self.change_chat('delete', selection))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.history.viewport().mapToGlobal(point))
 
@@ -843,11 +879,6 @@ class ChatWindow(QMainWindow):
                                action='New chat', cancel=True):
                 return
         self.show_conversation(new_chat(), self.work_directory)
-
-    def move_to_new_workspace(self, selection):
-        directory = self.add_workspace()
-        if directory is not None and directory != selection[0]:
-            self.change_chat('move', selection, directory)
 
     def change_chat(self, action, selection=None, destination=None):
         if not self.idle():
@@ -1340,7 +1371,7 @@ def main():
     server.close()
     lock.unlock()
     if window.applied_update and os.name != 'nt':
-        subprocess.Popen([sys.executable], env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'},
+        subprocess.Popen([sys.executable], env={**runtime_environment(), 'PYINSTALLER_RESET_ENVIRONMENT': '1'},
                          start_new_session=True)
     return result
 

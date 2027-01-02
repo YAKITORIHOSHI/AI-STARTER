@@ -25,6 +25,7 @@ from chat_routing import (
     skill_descriptions, web_text,
 )
 from model_library import download_model
+from runtime_env import runtime_environment
 from vision import VISION_PROJECTOR, VISION_SOURCE, VISION_WEIGHTS, vision_messages
 from web_browser import UnverifiedSearch, board_family, browse, message_urls, part_numbers, topic_match
 
@@ -256,17 +257,6 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(self.timeout)
         self.sock.connect(os.fspath(self.path))
-
-
-def runtime_environment():
-    env = os.environ.copy()
-    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
-        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
-        if original is None:
-            env.pop("LD_LIBRARY_PATH", None)
-        else:
-            env["LD_LIBRARY_PATH"] = original
-    return env
 
 
 def gpu_available(runtime):

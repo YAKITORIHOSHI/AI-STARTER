@@ -138,12 +138,13 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
             --notes-file - installers/*.exe installers/*.deb <<'NOTES'
-          AI Starter 0.6.2 adds global skills and agents for general and workspace chats.
+          AI Starter 0.6.3 fixes Ubuntu updates after an automatic restart and improves the chat history menu.
 
-          - Open **Settings** and use **Add skill…** or **Add agent…** in the **Global** row to import a Markdown file once for all chats.
-          - To keep instructions in one project, open that workspace and use the **Workspace** row.
-          - Global choices stay selected when you switch chats. If two definitions have the same name, both appear in the menu. **Auto skill** prefers the workspace copy.
-          - Short prompts now leave enough room for skill and agent labels.
+          - **Move to workspace** lists only workspaces already in the sidebar, with pinned destinations first. Use **Move to Recents** to return a chat to General. Add new folders with **+ Workspace**.
+          - Selected chats keep a clean rounded highlight without a strip beside them. The main window and popup menus have rounded corners. Maximized windows fill the screen.
+          - Ubuntu package checks now use system libraries after a restart and show the package reader's diagnostic if verification fails.
+
+          **Updating from an older Ubuntu build?** If the updater reports a dpkg-deb error, quit AI Starter completely, reopen it from the applications menu and try **Settings → Install and restart** again. You can also install the Debian package below.
 
           Download the Windows x64 setup executable or the Linux amd64 Debian package below.
           NOTES

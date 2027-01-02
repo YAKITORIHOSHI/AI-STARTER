@@ -1,13 +1,17 @@
 from contextlib import contextmanager
 import hashlib
 from io import BytesIO
+import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import patch
 
-from app_updates import REPOSITORY, download_update, select_update, version_key
+from app_updates import REPOSITORY, download_update, install_update, select_update, version_key
+from runtime_env import runtime_environment
 
 
 class AppUpdatesTest(unittest.TestCase):
@@ -64,3 +68,29 @@ class AppUpdatesTest(unittest.TestCase):
             data = self.data
             ready = download_update(update, directory, Event(), lambda *_: None)
             self.assertEqual(ready.read_bytes(), self.data)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux PyInstaller library path")
+    def test_update_restart_removes_repeated_bundle_paths_and_preserves_user_paths(self):
+        bundle = "/opt/ai-starter/_internal"
+        with patch.object(sys, "frozen", True, create=True), patch.object(sys, "_MEIPASS", bundle, create=True), \
+                patch.dict(os.environ, {"LD_LIBRARY_PATH": f"{bundle}:{bundle}"}, clear=True):
+            for original in ("", bundle, f"{bundle}:{bundle}/"):
+                os.environ["LD_LIBRARY_PATH_ORIG"] = original
+                env = runtime_environment()
+                self.assertNotIn("LD_LIBRARY_PATH", env)
+                self.assertNotIn("LD_LIBRARY_PATH_ORIG", env)
+            os.environ["LD_LIBRARY_PATH_ORIG"] = f"{bundle}:/custom/lib:{bundle}:/other"
+            self.assertEqual(runtime_environment()["LD_LIBRARY_PATH"], "/custom/lib:/other")
+            self.assertEqual(os.environ["LD_LIBRARY_PATH"], f"{bundle}:{bundle}")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Debian metadata check")
+    def test_metadata_errors_show_dpkg_diagnostic_and_stop_before_installation(self):
+        update = select_update(self.release(), "0.1.3", "Linux", "x86_64")
+        error = subprocess.CalledProcessError(1, "dpkg-deb", output="liblzma.so.5: XZ_5.4 not found")
+        with TemporaryDirectory() as temporary, patch("app_updates.subprocess.check_output", side_effect=error), \
+                patch("app_updates.subprocess.run") as run:
+            path = Path(temporary) / update.filename
+            path.write_bytes(self.data)
+            with self.assertRaisesRegex(RuntimeError, "XZ_5.4 not found"):
+                install_update(update, path)
+            run.assert_not_called()

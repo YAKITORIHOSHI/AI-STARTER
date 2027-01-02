@@ -1,5 +1,10 @@
 # Verification
 
+## AI Starter 0.6.3
+
+- All 105 Linux source tests passed offscreen and under X11 with Xvfb. Verified saved destinations, pinned ordering, separate Move to Recents, sidebar indentation in both themes and window corners across maximize and restore. X11 can change window state without a resize event.
+- Ubuntu 26.04 reproduced the package reader error on the published 0.6.2 Debian package when the saved library path included the application bundle. Its liblzma lacked XZ_5.4. With the corrected environment the real checksum and dpkg-deb metadata checks passed. The test simulated the apt-get handoff without changing the installation.
+
 ## AI Starter 0.6.2
 
 - All 100 tests passed on Linux offscreen and under X11 with Xvfb. Checked global imports from Settings, restart, prompt restoration, matching workspace names, automatic selection priority and short prompt labels. Inspected Settings and both chat types in the smoke-blue themes at 880×600.

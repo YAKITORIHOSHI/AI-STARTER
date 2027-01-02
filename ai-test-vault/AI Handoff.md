@@ -2,6 +2,8 @@
 
 AI Starter is a PySide6 desktop app for running local GGUF models. Version `0.6.0` adds reviewed workspace actions, smoke-blue menus and themes, generation speed, story length checks and a single desktop instance per data directory. Run `./run_qwen_chat.sh` from the repository root to use the source checkout.
 
+Version `0.6.3` fixes Ubuntu library paths after automatic restarts, rounds the window and popup menus, and keeps sidebar highlights out of the tree indentation. Move destinations come from Pinned and Projects. Use **+ Workspace** to add a folder.
+
 Version `0.6.2` adds global skills and agents to General and workspace chats. Settings offers Global imports in every chat and Workspace imports inside a project. Auto skill prefers the workspace copy for matching names.
 
 Version `0.6.1` updates the composer, hardware status and progress displays. Chat requests enable reasoning automatically. The composer shows effort levels only when the loaded template offers a choice. Disabled controls dim, Send becomes Queue during replies, and the library shows hardware acceleration, the GPU/CPU layer split and segmented progress.
@@ -28,7 +30,7 @@ The Qt tests default to offscreen rendering. On Linux, run `QT_QPA_PLATFORM=xcb 
 | Search results, public URLs, and page extraction | `web_browser.py` |
 | Finding and importing global and workspace skills and agents | `workspace_instructions.py`, `ChatWindow.refresh_instructions` in `qt_starter.py` |
 | Models, saved device preferences, and downloads | `model_library.py`, `AI-LINKS` |
-| Version, installers, and update behavior | `APP_VERSION`, `packaging/build.py`, `app_updates.py`, `.github/workflows/release.yml` |
+| Version, installers, and update behavior | `APP_VERSION`, `packaging/build.py`, `app_updates.py`, `runtime_env.py`, `.github/workflows/release.yml` |
 
 ## State to carry forward
 

@@ -27,13 +27,13 @@ Set preferences for response style, language, or format through **Instructionsâ€
 
 ## Find and reopen chats
 
-Chats are saved on send and when replies finish, stop, or fail. Open a workspace under **Projects** and select a chat to reopen it. Right-click a workspace to move it to **Pinned** or back to **Projects**. Chats without a workspace appear under **Recents**. Right-click a chat for **Rename**, **Move to workspace** or **Delete**. Choose **Recents** in the move menu to return a project chat to General. Moving a chat preserves its transcript and uses the destination folder for future requests. The full transcript stays visible when the app compacts older turns for the model.
+Chats are saved on send and when replies finish, stop, or fail. Open a workspace under **Projects** and select a chat to reopen it. Right-click a workspace to move it to **Pinned** or back to **Projects**. Chats without a workspace appear under **Recents**. Right-click a chat for **Rename**, **Move to workspace** or **Delete**. The move menu shows saved workspaces only, with pinned destinations first. Use **+ Workspace** in the sidebar to add a new folder. Choose **Move to Recents** to return a project chat to General. Moving a chat preserves its transcript and uses the destination folder for future requests. The full transcript stays visible when the app compacts older turns for the model.
 
 Open the three-dot menu on a prompt or its reply and choose **Restore prompt** to start a branch from just before that turn. Edit the restored text in the composer and send it to continue. The original chat remains available. If the current reply reaches the context limit, select **Continue** to pick up where it stopped.
 
 Each workspace folder has its own plain JSON history under `~/.local/share/AI Starter/.workspace-cache/` on Linux. General chats live in `~/.local/share/AI Starter/history/`. On Linux, `$XDG_DATA_HOME` overrides `~/.local/share`. On Windows, both history locations are under `%LOCALAPPDATA%\AI Starter\`. Source and installed copies share the same history. Launching AI Starter again activates the open window.
 
-Open **Settings** to check for updates. Installed copies also check GitHub in the background. Select **Install and restart** in Settings when an update is ready.
+Open **Settings** to check for updates. Installed copies also check GitHub in the background. Select **Install and restart** in Settings when an update is ready. If an older Ubuntu build reports a `dpkg-deb` error after an automatic restart, quit the app completely and open it from the applications menu before retrying.
 
 ## Use the model library
 

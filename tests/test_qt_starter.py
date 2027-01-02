@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QPoint, QTimer, Qt
+from PySide6.QtCore import QPoint, QSignalBlocker, QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu
 
@@ -344,6 +344,7 @@ class DesktopTest(unittest.TestCase):
             menu.actions()[0].trigger()
         menu.close()
         menu = menu_for(window.recents_section)
+        self.assertEqual([a.text() for a in menu.actions()[1].menu().actions()], ['demo'])
         menu.actions()[1].menu().actions()[0].trigger()
         menu.close()
         self.assertEqual(window.recents_section.childCount(), 0)
@@ -353,7 +354,11 @@ class DesktopTest(unittest.TestCase):
         moved = load_chat(history_for_workspace(core.HISTORY_DIR, project), chat['id'])
         self.assertEqual(moved['messages'], chat['messages'])
         window.show_conversation(moved, project, keep_draft=True)
-        window.change_chat('move', (project, chat['id']), None)
+        menu = menu_for(window.history_rows[project])
+        self.assertFalse(menu.actions()[1].isEnabled())
+        self.assertEqual(menu.actions()[2].text(), 'Move to Recents')
+        menu.actions()[2].trigger()
+        menu.close()
         self.assertIsNone(window.work_directory)
         self.assertEqual(window.chat['id'], chat['id'])
         self.assertEqual(window.history_rows[project].childCount(), 0)
@@ -363,6 +368,61 @@ class DesktopTest(unittest.TestCase):
         menu.close()
         self.assertEqual(window.recents_section.childCount(), 0)
         self.assertEqual(window.view.entry.toPlainText(), 'draft')
+
+    def test_move_menu_lists_only_saved_destinations_pinned_first(self):
+        window = self.window
+        project, pinned = self.directory / 'Board', self.directory / 'Docs'
+        window.workspaces = [project, pinned]
+        window.pinned_workspaces = {pinned}
+        self.save(None, 'General', 'Question', 'Answer')
+        window.refresh_history()
+        point = window.history.visualItemRect(window.recents_section.child(0)).center()
+        with patch.object(QFileDialog, 'getExistingDirectory') as picker:
+            window.workspace_menu(point)
+            menu = QApplication.activePopupWidget()
+            actions = menu.actions()[1].menu().actions()
+            self.assertEqual([a.text() for a in actions], ['Docs', 'Board'])
+            actions[0].trigger()
+            menu.close()
+            picker.assert_not_called()
+        self.assertEqual(window.history_rows[pinned].childCount(), 1)
+
+    def test_history_selection_keeps_the_sidebar_gradient_in_the_indent(self):
+        window = self.window
+        project = self.directory / 'demo'
+        window.workspaces = [project]
+        window.pinned_workspaces = {project}
+        for path in (project, None):
+            self.save(path, 'Short', 'Question', 'Answer')
+        window.refresh_history()
+        tree = window.history
+        rail = tree.parentWidget()
+        for _ in range(2):
+            self.app.processEvents()
+            with QSignalBlocker(tree):
+                for parent in (window.history_rows[project], window.recents_section):
+                    item = parent.child(0)
+                    row = tree.visualItemRect(item)
+                    sample = tree.viewport().mapTo(rail, QPoint(3, row.center().y()))
+                    tree.clearSelection()
+                    plain = rail.grab().toImage()
+                    item.setSelected(True)
+                    selected = rail.grab().toImage()
+                    self.assertEqual(selected.pixelColor(sample), plain.pixelColor(sample))
+                    inside = tree.viewport().mapTo(rail, QPoint(row.right() - 12, row.center().y()))
+                    self.assertNotEqual(selected.pixelColor(inside), plain.pixelColor(inside))
+            window.toggle_appearance()
+
+    def test_rounded_window_restores_after_maximize(self):
+        window = self.window
+        for maximized in (False, True, False):
+            window.showMaximized() if maximized else window.showNormal()
+            self.app.processEvents()
+            image = window.grab().toImage()
+            for x in (0, image.width() - 1):
+                for y in (0, image.height() - 1):
+                    self.assertEqual(image.pixelColor(x, y).alpha(), 255 if maximized else 0)
+            self.assertEqual(sum(edge.isVisible() for edge in window.resize_edges), 0 if maximized else 8)
 
     def test_reply_actions_speed_and_approval_follow_worker_lifecycle(self):
         resume = Event()

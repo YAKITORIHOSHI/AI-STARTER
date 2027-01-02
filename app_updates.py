@@ -10,10 +10,10 @@ import platform
 import re
 import shutil
 import subprocess
-import sys
 import time
 
 from model_library import CHUNK, https_response
+from runtime_env import runtime_environment
 
 
 REPOSITORY = "YAKITORIHOSHI/AI-STARTER"
@@ -127,15 +127,14 @@ def install_update(update, path):
         subprocess.Popen([str(path), "/SILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"], env=env)
         return
 
-    env = os.environ.copy()
-    if getattr(sys, "frozen", False):
-        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
-        env.pop("LD_LIBRARY_PATH", None)
-        if original is not None:
-            env["LD_LIBRARY_PATH"] = original
+    env = runtime_environment()
     expected = update.version.replace("-beta.", "~beta.")
-    metadata = subprocess.check_output(["/usr/bin/dpkg-deb", "-f", str(path), "Package", "Version", "Architecture"],
-                                       text=True, stderr=subprocess.STDOUT, timeout=10, env=env)
+    try:
+        metadata = subprocess.check_output(["/usr/bin/dpkg-deb", "-f", str(path), "Package", "Version", "Architecture"],
+                                           text=True, errors="replace", stderr=subprocess.STDOUT, timeout=10, env=env)
+    except subprocess.CalledProcessError as error:
+        detail = (error.output or "").strip()
+        raise RuntimeError(f"Ubuntu could not read the update package.\n{detail}") from error
     if not {"Package: ai-starter", f"Version: {expected}", "Architecture: amd64"} <= set(metadata.splitlines()):
         raise ValueError("The package metadata did not match this AI Starter update.")
     command = ["/usr/bin/apt-get", "-y", "--no-remove", "--no-install-recommends",
