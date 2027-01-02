@@ -275,10 +275,10 @@ class ChatView(QWidget):
         self.skills, self.agents = Dropdown(), Dropdown()
         for field, name in ((self.skills, 'Skill'), (self.agents, 'Agent')):
             field.setAccessibleName(name)
-            field.setMinimumContentsLength(12 if name == 'Skill' else 7)
+            field.setMinimumContentsLength(7)
             field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            field.setMaximumWidth(162 if name == 'Skill' else 120)
-            controls.addWidget(field)
+            field.setMaximumWidth(162)
+            controls.addWidget(field, 1)
         self.effort = Dropdown()
         self.effort.setAccessibleName('Reasoning effort')
         self.effort.setFixedWidth(108)
@@ -321,7 +321,7 @@ class ChatView(QWidget):
             field.addItems([*defaults, *values] if values else [defaults[-1] if workspace else empty])
             field.setEnabled(bool(values))
             if not values:
-                field.setToolTip(f'Open Settings to add {empty.lower()}s.' if workspace else 'Select a workspace first.')
+                field.setToolTip(f'Open Settings to add {empty.lower()}s.')
             if chosen and field.findText(chosen) >= 0:
                 field.setCurrentText(chosen)
 
@@ -390,7 +390,8 @@ class ChatView(QWidget):
         line.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
         line.addWidget(bubble)
         measure = QFontMetrics(content.font())
-        width = max(measure.horizontalAdvance(item.expandtabs()) for item in data['content'].split('\n'))
+        lines = data['content'].split('\n') + metadata
+        width = max(measure.horizontalAdvance(item.expandtabs()) for item in lines)
         self.prompts.append((bubble, width, action))
         content.fit_height()
         self.append(row)

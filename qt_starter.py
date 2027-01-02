@@ -38,6 +38,9 @@ from web_browser import WebPage
 from workspace_instructions import import_definition, workspace_catalog, workspace_directories
 
 
+GLOBAL_SUFFIX = ' · Global'
+
+
 class WorkspaceTree(QTreeWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.RightButton:
@@ -96,7 +99,7 @@ class ChatWindow(QMainWindow):
         self.summary = ''
         self.attachments = []
         self.pending = deque()
-        self.skills, self.agents, self.skill_options = {}, {}, {}
+        self.global_instructions = core.APP_SETTINGS.parent / 'global'
         self.tasks = set()
         self.operation = self.reply_task = self.update_task = None
         self.model = self.loading_model = self.model_path = None
@@ -128,6 +131,7 @@ class ChatWindow(QMainWindow):
         self.render_timer.setInterval(95)
         self.render_timer.timeout.connect(self.render_active_reply)
         self.apply_appearance()
+        self.refresh_instructions()
         self.refresh_history()
         self.refresh_models(last)
         self.refresh_controls()
@@ -633,14 +637,22 @@ class ChatWindow(QMainWindow):
         if self.work_directory != directory:
             self.show_conversation(new_chat(), directory, keep_draft=True)
         else:
-            self.refresh_workspace_options()
+            self.refresh_instructions()
             self.refresh_history()
 
-    def refresh_workspace_options(self, skill='', agent=''):
+    def refresh_instructions(self, skill='', agent=''):
         workspace = self.work_directory
-        self.skills = workspace_catalog(workspace, 'skills') if workspace is not None else {}
-        self.agents = workspace_catalog(workspace, 'agents') if workspace is not None else {}
-        self.skill_options = {name: (self.skills[name], desc) for name, desc in skill_descriptions(self.skills).items()}
+
+        def choices(kind):
+            shared = workspace_catalog(self.global_instructions, kind)
+            local = workspace_catalog(workspace, kind) if workspace is not None else {}
+            return {name + GLOBAL_SUFFIX: path for name, path in shared.items()} | local
+
+        self.skills = choices('skills')
+        self.agents = choices('agents')
+        # Match raw names so a workspace skill takes precedence in Auto skill.
+        auto = {name.removesuffix(GLOBAL_SUFFIX): path for name, path in self.skills.items()}
+        self.skill_options = {name: (auto[name], desc) for name, desc in skill_descriptions(auto).items()}
         self.view.set_scope(self.skills, self.agents, workspace is not None, skill, agent)
 
     def workspace_menu(self, point):
@@ -780,7 +792,10 @@ class ChatWindow(QMainWindow):
             self.attachments.clear()
             self.view.set_attachments(self.attachments)
         if changed:
-            self.refresh_workspace_options()
+            skill = self.view.skills.currentText()
+            agent = self.view.agents.currentText()
+            self.refresh_instructions(skill if skill.endswith(GLOBAL_SUFFIX) else '',
+                                      agent if agent.endswith(GLOBAL_SUFFIX) else '')
             if workspace in self.history_rows:
                 self.history_rows[workspace].setExpanded(True)
         self.view.scope.setText((workspace.name or str(workspace)) if workspace is not None else 'General')
@@ -886,7 +901,7 @@ class ChatWindow(QMainWindow):
         ):
             return
         self.show_conversation(fork_before_prompt(self.chat, index), self.work_directory)
-        self.refresh_workspace_options(prompt.get('skill', ''), prompt.get('agent', ''))
+        self.refresh_instructions(prompt.get('skill', ''), prompt.get('agent', ''))
         self.view.entry.setPlainText(prompt['content'])
         self.view.entry.setFocus()
 
@@ -1090,16 +1105,20 @@ class ChatWindow(QMainWindow):
     def show_settings(self):
         dialog = CardDialog(self, 'Settings')
         self.settings_dialog = dialog
-        dialog.body.addWidget(label('Workspace', 'section'))
-        dialog.message(str(self.work_directory) if self.work_directory is not None else 'Add or select a workspace to import Markdown files.')
-        imports = QHBoxLayout()
         self.import_buttons = []
-        for kind in ('skill', 'agent'):
-            control = button(f'Add {kind}…', lambda _, kind=kind: self.import_workspace_file(dialog, kind))
-            self.import_buttons.append(control)
-            imports.addWidget(control)
-        imports.addStretch()
-        dialog.body.addLayout(imports)
+        for title, root in (('Global', self.global_instructions), ('Workspace', self.work_directory)):
+            if root is None:
+                continue
+            imports = QHBoxLayout()
+            imports.addWidget(label(title, 'section'))
+            imports.addStretch()
+            for kind in ('skill', 'agent'):
+                control = button(f'Add {kind}…', lambda _, k=kind, r=root: self.import_instruction(dialog, k, r))
+                control.setAccessibleName(f'Add {title.lower()} {kind}')
+                self.import_buttons.append(control)
+                imports.addWidget(control)
+            dialog.body.addLayout(imports)
+            dialog.message('Available in all chats, including workspaces.' if root == self.global_instructions else str(root))
         line = QFrame()
         line.setObjectName('sectionRule')
         dialog.body.addWidget(line)
@@ -1120,23 +1139,29 @@ class ChatWindow(QMainWindow):
         self.settings_dialog = None
         dialog.deleteLater()
 
-    def import_workspace_file(self, dialog, kind):
-        name, _ = QFileDialog.getOpenFileName(dialog, f'Add {kind}', str(self.work_directory), 'Markdown (*.md *.MD)')
+    def import_instruction(self, dialog, kind, root):
+        shared = root == self.global_instructions
+        title = f'Add global {kind}' if shared else f'Add workspace {kind}'
+        name, _ = QFileDialog.getOpenFileName(dialog, title, str(self.work_directory or Path.home()), 'Markdown (*.md *.MD)')
         if not name:
             return
         try:
-            chosen = import_definition(self.work_directory, kind + 's', Path(name))
+            if shared:
+                root.mkdir(parents=True, exist_ok=True)
+            chosen = import_definition(root, kind + 's', Path(name))
+            if shared:
+                chosen += GLOBAL_SUFFIX
         except (OSError, RuntimeError, ValueError) as error:
             show_dialog(dialog, f'Could not add {kind}', str(error))
             return
-        self.refresh_workspace_options(chosen if kind == 'skill' else self.view.skills.currentText(),
-                                       chosen if kind == 'agent' else self.view.agents.currentText())
+        self.refresh_instructions(chosen if kind == 'skill' else self.view.skills.currentText(),
+                                  chosen if kind == 'agent' else self.view.agents.currentText())
 
     def refresh_updates(self):
         if self.settings_dialog is None:
             return
         for control in self.import_buttons:
-            control.setEnabled(self.work_directory is not None and self.idle())
+            control.setEnabled(self.idle())
         self.update_label.setText(self.update_status if self.packaged else f'Version {core.APP_VERSION} · Source checkout')
         self.update_button.setEnabled(self.update_task is None and (not self.available_update or self.idle()))
         self.update_progress.setVisible(self.update_task is not None)

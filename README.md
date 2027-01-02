@@ -1,6 +1,6 @@
 # AI Starter
 
-AI Starter is a PySide6 desktop chat app for local GGUF models. It saves conversations locally and supports Markdown replies, queued messages, file attachments, automatic web research, and workspace skills and agents.
+AI Starter is a PySide6 desktop chat app for local GGUF models. It saves conversations locally and supports Markdown replies, queued messages, file attachments, automatic web research, and global or workspace skills and agents.
 
 ![AI Starter's smoke-blue workspace showing a code answer and generation speed](assets/chat-preview.png)
 
@@ -47,7 +47,7 @@ AI Starter restores the last successfully loaded model when you reopen the app. 
 
 ## Work with local files
 
-Select **+ Workspace** to add a directory and start a chat there. Workspace groups and pins are saved across launches. Opening a chat switches the model’s file, skill, and agent context to the directory for that group. Name a relative path such as `src/main.py` to prioritize that file.
+Select **+ Workspace** to add a directory and start a chat there. Workspace groups and pins are saved across launches. Opening a workspace chat makes its files and instructions available alongside your global skills and agents. Name a relative path such as `src/main.py` to prioritize that file.
 
 In a workspace, try “Search this project for SAMPLE_MS and show the line numbers” or “Change SAMPLE_MS in src/sensor.cpp from 5000 to 2500 and run the tests.” The local model can request up to six actions per turn. Reads and searches run automatically. You review a diff before each file change and the exact argument list before each command. Cancel declines the proposal and stops further actions for that turn. Earlier changes remain saved.
 
@@ -57,11 +57,13 @@ Select **+ Attach** to include up to eight images or documents in a message. Sel
 
 Queued messages run in order and keep their attachments, workspace, skill, agent and reasoning effort.
 
-### Use workspace skills and agents
+### Use global and workspace skills and agents
 
-Select a workspace to populate **Skill** and **Agent**. **Auto skill** can choose a relevant skill from that workspace. Choose an agent to apply its instructions to the local model's reply.
+Open **Settings** and select **Add skill…** or **Add agent…** in the **Global** row. Choose a Markdown (`.md`) file. AI Starter saves a copy under `AI Starter/global/.agents/` in your app data folder and selects it in the composer. You can use it in General and in any workspace.
 
-In **Settings**, **Add skill…** and **Add agent…** accept Markdown (`.md`) files and copy them into the selected workspace. Skills are stored in `.agents/skills/<name>/SKILL.md` and agents in `.agents/agents/<name>.md`. AI Starter also finds existing definitions in `.claude`, `.codex`, `.github`, or the workspace's `skills` and `agents` folders.
+When you have a project open, the **Workspace** row imports files into that project only. Skills go in `.agents/skills/<name>/SKILL.md` and agents in `.agents/agents/<name>.md`. AI Starter also finds definitions in `.claude`, `.codex`, `.github`, or the project's `skills` and `agents` folders.
+
+Use the menus beside **Attach** to change your selection. Choices marked **Global** stay selected across chat switches. If names overlap, you can select either copy. **Auto skill** prefers the workspace copy when names match. Choose **No skill** or **No agent** to clear a selection. Global instructions do not give General chats access to workspace files or commands.
 
 ## Look up web sources
 

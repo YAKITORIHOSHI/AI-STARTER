@@ -131,7 +131,7 @@ class DesktopTest(unittest.TestCase):
             source = self.directory / f'sample-{kind}.md'
             source.write_text('Project notes.')
             with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(source), 'Markdown')):
-                self.window.import_workspace_file(self.window, kind)
+                self.window.import_instruction(self.window, kind, workspace)
         self.assertIn('sample-skill', self.window.skills)
         self.assertIn('sample-agent', self.window.agents)
         chat = self.save(workspace, 'Prompt', 'Try this again.', 'Original answer.')
@@ -140,6 +140,77 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(self.window.view.entry.toPlainText(), 'Try this again.')
         self.assertNotEqual(self.window.chat['id'], chat['id'])
         self.assertEqual(load_chat(self.window.history_dir, chat['id'])['messages'][-1]['content'], 'Original answer.')
+
+    def test_global_imports_reach_general_and_workspace_chats_and_survive_restart(self):
+        window = self.window
+        project = self.directory / 'project'
+        project.mkdir()
+        source = self.directory / 'editor.md'
+        source.write_text('Write in short sentences.')
+
+        def add_global():
+            self.assertEqual([control.accessibleName() for control in window.import_buttons],
+                             ['Add global skill', 'Add global agent'])
+            for control in window.import_buttons:
+                self.assertTrue(control.isEnabled())
+                control.click()
+
+        with patch('qt_starter.CardDialog.exec', side_effect=add_global), \
+                patch.object(QFileDialog, 'getOpenFileName', return_value=(str(source), 'Markdown')):
+            window.show_settings()
+        source.unlink()
+        chosen = 'editor · Global'
+        self.assertEqual(window.skill_options['editor'][0], window.skills[chosen])
+        window.model = Mock()
+        window.model.generate.side_effect = lambda *args, **kwargs: args[4].put(('done', None))
+        for workspace in (None, project):
+            window.show_conversation(new_chat(), workspace)
+            self.assertEqual(window.view.skills.currentText(), chosen)
+            self.assertEqual(window.view.agents.currentText(), chosen)
+            window.view.entry.setPlainText('Edit this sentence.')
+            window.send()
+            self.wait(lambda: not window.tasks and window.reply_task is None)
+            call = window.model.generate.call_args
+            self.assertEqual(call.kwargs['work_directory'], workspace)
+            self.assertEqual(call.args[6], window.skills[chosen])
+            self.assertEqual(call.kwargs['agent_path'], window.agents[chosen])
+            self.assertEqual(call.args[6].read_text(), 'Write in short sentences.')
+        self.assertEqual(list(project.iterdir()), [])
+        reopened = ChatWindow('llama-server')
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.skills, window.skills)
+        self.assertEqual(reopened.agents, window.agents)
+        reopened.show_conversation(load_chat(window.history_dir, window.chat['id']), project)
+        reopened.restore_prompt(0)
+        self.assertEqual(reopened.view.skills.currentText(), chosen)
+        self.assertEqual(reopened.view.agents.currentText(), chosen)
+
+    def test_same_named_global_and_workspace_definitions_remain_selectable(self):
+        window = self.window
+        project = self.directory / 'project'
+        project.mkdir()
+        window.show_conversation(new_chat(), project)
+        source = self.directory / 'review.md'
+
+        def add_both():
+            for control in window.import_buttons:
+                source.write_text(control.accessibleName())
+                control.click()
+
+        with patch('qt_starter.CardDialog.exec', side_effect=add_both), \
+                patch.object(QFileDialog, 'getOpenFileName', return_value=(str(source), 'Markdown')):
+            window.show_settings()
+        for catalog, field, kind in ((window.skills, window.view.skills, 'skill'),
+                                     (window.agents, window.view.agents, 'agent')):
+            self.assertEqual(field.currentText(), 'review')
+            self.assertEqual(catalog['review'].read_text(), f'Add workspace {kind}')
+            field.setCurrentText('review · Global')
+            self.assertEqual(catalog[field.currentText()].read_text(), f'Add global {kind}')
+        self.assertEqual(window.skill_options['review'][0], window.skills['review'])
+        window.show_conversation(new_chat(), None)
+        self.assertEqual(set(window.skills), {'review · Global'})
+        self.assertEqual(set(window.agents), {'review · Global'})
+        self.assertEqual(window.skill_options['review'][0], window.skills['review · Global'])
 
     def test_appearance_change_keeps_draft_and_survives_reopening(self):
         control = self.window.appearance

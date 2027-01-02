@@ -138,13 +138,12 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "AI Starter $GITHUB_REF_NAME" \
             --notes-file - installers/*.exe installers/*.deb <<'NOTES'
-          AI Starter 0.6.1 enables automatic reasoning for compatible models and makes it easier to see what the app is doing.
+          AI Starter 0.6.2 adds global skills and agents for general and workspace chats.
 
-          - The Thinking checkbox and visible approach are gone. When a model offers multiple reasoning levels, choose from its supported levels beside Skill and Agent. The highest available level is selected when you load the model.
-          - Send changes to Queue while a reply is in progress. Each queued message keeps the reasoning level you selected.
-          - Unavailable controls dim in both smoke-blue themes. The sidebar button now reads **+ Workspace**.
-          - **Use HARDWARE ACCELERATION** keeps your previous GPU preference. When a model runs across the GPU and CPU, the sidebar shows how many layers each handles.
-          - A segmented progress bar shows download percentages. A moving wave marks tasks with no measured percentage, including model loading and reply generation.
+          - Open **Settings** and use **Add skill…** or **Add agent…** in the **Global** row to import a Markdown file once for all chats.
+          - To keep instructions in one project, open that workspace and use the **Workspace** row.
+          - Global choices stay selected when you switch chats. If two definitions have the same name, both appear in the menu. **Auto skill** prefers the workspace copy.
+          - Short prompts now leave enough room for skill and agent labels.
 
           Download the Windows x64 setup executable or the Linux amd64 Debian package below.
           NOTES

@@ -115,3 +115,8 @@ class ChatViewTest(unittest.TestCase):
         self.app.processEvents()
         self.assertLess(field.height(), before)
         self.assertEqual(field.toPlainText(), 'A' * 550)
+
+    def test_short_prompt_fits_global_labels(self):
+        field = self.view.add_prompt({'content': 'Hi', 'skill': 'editor · Global', 'agent': 'writer · Global'}, 0)
+        self.app.processEvents()
+        self.assertGreaterEqual(field.width(), field.fontMetrics().horizontalAdvance('Agent · writer · Global'))

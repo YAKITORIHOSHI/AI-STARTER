@@ -1,4 +1,4 @@
-"""Find and import the Markdown skills and agents in a selected workspace."""
+"""Find and import Markdown skills and agents in a workspace or the global library."""
 
 from itertools import count
 from pathlib import Path
@@ -72,7 +72,7 @@ def import_definition(workspace, kind, source):
             return name
     parent = workspace / ".agents" / kind
     if not parent.resolve().is_relative_to(workspace):
-        raise ValueError("Choose a workspace with its instruction folder inside the workspace.")
+        raise ValueError("The instruction folder must stay inside the selected directory.")
     parent.mkdir(parents=True, exist_ok=True)
     stem = definition_name(source, kind) or kind[:-1]
     for number in count(1):

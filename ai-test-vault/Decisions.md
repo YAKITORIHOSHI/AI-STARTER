@@ -2,7 +2,7 @@
 
 ## Python decides when to look up web information
 
-`needs_web` permits an explicit lookup, a request to read a URL, a freshness signal, or a clear follow-up immediately after a lookup. Python extracts explicit search terms so the model cannot replace the requested subject. For freshness requests the planner may propose keywords that preserve the subject. It can also select a relevant project skill. The gate keeps greetings, local work, and calculations offline by default. Offline wording takes precedence.
+`needs_web` permits an explicit lookup, a request to read a URL, a freshness signal, or a clear follow-up immediately after a lookup. Python extracts explicit search terms so the model cannot replace the requested subject. For freshness requests the planner may propose keywords that preserve the subject. It can also select a relevant global or workspace skill. The gate keeps greetings, local work, and calculations offline by default. Offline wording takes precedence.
 
 Short prompts such as “on the internet” and “try again” repeat a lookup. A follow-up reuses verified pages or retries a failed search. “Source?” returns the original URLs directly. Reopened chats retain only titles and URLs, so a request for more detail rereads those links through the public reader and checks search results against the saved subject. The renderer shows the resulting sources or the lookup failure from the app.
 
@@ -18,9 +18,9 @@ Streaming uses seed 24 at temperature 0.3. Fiction requests use temperature 0.75
 
 Enable thinking for every generated chat answer, including story continuations. Keep the trace out of the transcript. Use the loaded chat template’s advertised effort levels, default to the highest supported choice and hide the selector if fewer than two choices exist. Internal tasks such as structured tool routing and compaction use separate settings.
 
-## Scope skills and agents to the selected workspace
+## Share global instructions and keep project instructions local
 
-The pickers start empty and use Markdown files from the chosen workspace. Settings enables imports when a workspace is selected. An import creates a project-local copy and preserves same-named definitions. A queued request keeps the original selection so changing the workspace only affects later messages.
+Settings imports a Markdown copy into the global library or the open workspace. The composer shows global definitions in all chats and adds definitions from the current workspace. Global choices have a “ · Global” suffix in the menus and saved prompts. Existing workspace names remain unchanged. Only global selections carry across workspace switches. Both copies remain selectable when names overlap. Auto skill matches the original name and prefers the workspace copy. A queued request keeps its selected paths and the workspace at send time. Importing instructions grants no file or command access.
 
 The app bundles its pre-skill and post-skill with the model prompt. The pre-skill guides request interpretation and planning. The post-skill checks the reply against the request and gathered evidence. Both apply in general chats and workspace chats.
 

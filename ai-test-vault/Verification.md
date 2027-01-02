@@ -1,5 +1,10 @@
 # Verification
 
+## AI Starter 0.6.2
+
+- All 100 tests passed on Linux offscreen and under X11 with Xvfb. Checked global imports from Settings, restart, prompt restoration, matching workspace names, automatic selection priority and short prompt labels. Inspected Settings and both chat types in the smoke-blue themes at 880×600.
+- On CPU, the installed Qwen2.5 Coder 7B Q4_K_M produced `ORBIT BLUE42` in General and a temporary workspace. The global agent supplied the prefix and the global skill supplied the code. Both files were imported into a temporary library.
+
 ## AI Starter 0.6.1
 
 - All 97 tests passed offscreen and under X11 with Xvfb on Linux. Inspected both palettes at 880×600 and 1024×710, including the effort selector beside Stop and Queue, disabled controls and progress displays. The README screenshots use sample data.
